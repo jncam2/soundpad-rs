@@ -1,0 +1,303 @@
+use crate::ui::app::SoundPadApp;
+use crate::ui::theme;
+use chrono::Local;
+use egui::{Color32, CornerRadius, RichText, Stroke};
+
+pub fn show_top_bar(app: &mut SoundPadApp, ctx: &egui::Context) {
+    egui::TopBottomPanel::top("top_header")
+        .exact_height(52.0)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::BG_PANEL)
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                // Settings button
+                let settings_btn = egui::Button::new(
+                    RichText::new("⚙ Audio & MIDI").size(13.0).strong(),
+                )
+                .fill(if app.settings_open {
+                    theme::ACCENT_BLUE
+                } else {
+                    theme::BG_CARD
+                });
+                if ui.add(settings_btn).clicked() {
+                    app.settings_open = !app.settings_open;
+                    if app.settings_open {
+                        app.audio.refresh_devices();
+                        app.midi.refresh_ports();
+                    }
+                }
+
+                // Folder sidebar toggle
+                let folder_btn = egui::Button::new(
+                    RichText::new(if app.config.sidebar_open {
+                        "📁 Carpetas ◀"
+                    } else {
+                        "📁 Carpetas ▶"
+                    })
+                    .size(12.5),
+                )
+                .fill(if app.config.sidebar_open {
+                    theme::BG_ELEVATED
+                } else {
+                    theme::BG_CARD
+                });
+                if ui.add(folder_btn).clicked() {
+                    app.config.sidebar_open = !app.config.sidebar_open;
+                    app.config.save();
+                }
+
+                ui.separator();
+
+                // Audio engine status pill
+                let running = app.audio.is_running();
+                let sr_khz = app.audio.main_sample_rate() as f32 / 1000.0;
+                let (dot_color, status_text) = if running {
+                    (theme::ACCENT_EMERALD, format!("● {:.1} kHz", sr_khz))
+                } else {
+                    (theme::ACCENT_RED, "● Sin Audio".to_string())
+                };
+                egui::Frame::NONE
+                    .fill(theme::BG_DARK)
+                    .corner_radius(CornerRadius::same(6))
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(status_text).size(12.0).strong().color(dot_color));
+                            if let Some(mon) = app.audio.bus_device_name(crate::audio::mixer::BusId::Monitor) {
+                                ui.label(
+                                    RichText::new("| CUE OK")
+                                        .size(11.0)
+                                        .color(theme::ACCENT_CYAN),
+                                )
+                                .on_hover_text(format!("Monitor: {}", mon));
+                            }
+                        });
+                    });
+
+                ui.separator();
+
+                // Project selector & unlimited project management menu
+                let dirty_mark = if app.project_dirty { " •" } else { "" };
+                let proj_label = format!("📂 {}{}", app.project.name, dirty_mark);
+                ui.menu_button(
+                    RichText::new(proj_label)
+                        .size(13.5)
+                        .strong()
+                        .color(theme::TEXT_PRIMARY),
+                    |ui| {
+                        ui.set_min_width(220.0);
+                        if ui.button("✨ Nuevo Proyecto...").clicked() {
+                            app.new_project_name_input = Some("Nuevo Show".to_string());
+                            ui.close_menu();
+                        }
+                        if ui.button("📂 Abrir Proyecto (.spproj.json)...").clicked() {
+                            app.open_project_dialog();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("💾 Guardar Proyecto").clicked() {
+                            app.save_project(false);
+                            ui.close_menu();
+                        }
+                        if ui.button("💾 Guardar Como...").clicked() {
+                            app.save_project(true);
+                            ui.close_menu();
+                        }
+                        if ui.button("📦 Exportar Proyecto Portable (Empaquetar Audios)").clicked() {
+                            app.export_portable_dialog();
+                            ui.close_menu();
+                        }
+
+                        if !app.config.recent_projects.is_empty() {
+                            ui.separator();
+                            ui.label(
+                                RichText::new("Proyectos Recientes")
+                                    .size(11.0)
+                                    .color(theme::TEXT_MUTED),
+                            );
+                            let recents = app.config.recent_projects.clone();
+                            for recent in recents {
+                                let label = recent
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("Proyecto")
+                                    .trim_end_matches(".spproj");
+                                if ui.button(format!("  • {}", label)).clicked() {
+                                    app.load_project_from_path(recent);
+                                    ui.close_menu();
+                                }
+                            }
+                        }
+                    },
+                );
+
+                if ui
+                    .button("💾")
+                    .on_hover_text("Guardar proyecto actual (Ctrl+S)")
+                    .clicked()
+                {
+                    app.save_project(false);
+                }
+
+                if crate::model::config::AppConfig::is_portable() {
+                    theme::badge(ui, "PORTABLE", theme::ACCENT_CYAN, Color32::BLACK);
+                }
+                ui.label(
+                    RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .size(11.0)
+                        .color(theme::TEXT_MUTED),
+                );
+
+                // Right-aligned live controls
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Live Lock button
+                    let (lock_text, lock_bg) = if app.live_lock {
+                        ("🔒 LIVE LOCK", theme::ACCENT_RED)
+                    } else {
+                        ("🔓 Desbloqueado", theme::BG_CARD)
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(lock_text)
+                                    .size(12.0)
+                                    .strong()
+                                    .color(if app.live_lock {
+                                        Color32::WHITE
+                                    } else {
+                                        theme::TEXT_SECONDARY
+                                    }),
+                            )
+                            .fill(lock_bg),
+                        )
+                        .on_hover_text("Bloquea ediciones, borrado y cambios accidentales en vivo")
+                        .clicked()
+                    {
+                        app.live_lock = !app.live_lock;
+                        if app.live_lock {
+                            app.edit_tool = crate::ui::app::EditTool::None;
+                        }
+                    }
+
+                    ui.separator();
+
+                    // Live clock
+                    let now = Local::now().format("%H:%M:%S").to_string();
+                    ui.label(
+                        RichText::new(now)
+                            .size(14.0)
+                            .monospace()
+                            .strong()
+                            .color(theme::TEXT_PRIMARY),
+                    );
+
+                    ui.separator();
+
+                    // Playing count badge
+                    let playing = app.audio.playing_count();
+                    let (p_bg, p_fg) = if playing > 0 {
+                        (theme::ACCENT_EMERALD, Color32::WHITE)
+                    } else {
+                        (theme::BG_DARK, theme::TEXT_SECONDARY)
+                    };
+                    theme::badge(ui, &format!("▶ {}", playing), p_bg, p_fg);
+
+                    // RAM used by cached decoded clips
+                    let mb = app.clips.total_memory_bytes() as f64 / (1024.0 * 1024.0);
+                    ui.label(
+                        RichText::new(format!("RAM {:.0} MB", mb))
+                            .size(11.5)
+                            .color(theme::TEXT_MUTED),
+                    )
+                    .on_hover_text("Memoria usada por audios precargados (disparo instantáneo)");
+
+                    // Caption Display toggles (Time / Meter)
+                    let meter_btn = egui::Button::new(
+                        RichText::new("VU").size(11.0).color(if app.config.show_meter_caption {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT_MUTED
+                        }),
+                    )
+                    .fill(if app.config.show_meter_caption {
+                        theme::BG_ELEVATED
+                    } else {
+                        theme::BG_DARK
+                    });
+                    if ui.add(meter_btn).on_hover_text("Mostrar vúmetros en pads").clicked() {
+                        app.config.show_meter_caption = !app.config.show_meter_caption;
+                        app.config.save();
+                    }
+
+                    let time_btn = egui::Button::new(
+                        RichText::new("Tiempo").size(11.0).color(if app.config.show_time_caption {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT_MUTED
+                        }),
+                    )
+                    .fill(if app.config.show_time_caption {
+                        theme::BG_ELEVATED
+                    } else {
+                        theme::BG_DARK
+                    });
+                    if ui.add(time_btn).on_hover_text("Mostrar tiempo en pads").clicked() {
+                        app.config.show_time_caption = !app.config.show_time_caption;
+                        app.config.save();
+                    }
+                });
+            });
+        });
+
+    // Optional New Project modal
+    if let Some(mut name_buf) = app.new_project_name_input.clone() {
+        let mut keep_open = true;
+        let mut create_now = false;
+        egui::Window::new("✨ Nuevo Proyecto")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label("Nombre del proyecto (puedes crear todos los que necesites):");
+                let resp = ui.text_edit_singleline(&mut name_buf);
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    create_now = true;
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Crear Proyecto").strong())
+                                .fill(theme::ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        create_now = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        keep_open = false;
+                    }
+                });
+            });
+
+        if create_now {
+            let clean = name_buf.trim().to_string();
+            let final_name = if clean.is_empty() {
+                "Nuevo Proyecto".to_string()
+            } else {
+                clean
+            };
+            app.create_new_project(final_name);
+            app.new_project_name_input = None;
+        } else if !keep_open {
+            app.new_project_name_input = None;
+        } else {
+            app.new_project_name_input = Some(name_buf);
+        }
+    }
+}

@@ -1,0 +1,7 @@
+/target/
+/installer/target/
+/dist/
+**/*.rs.bk
+*.pdb
+.DS_Store
+Thumbs.db

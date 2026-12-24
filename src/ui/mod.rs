@@ -1,0 +1,9 @@
+pub mod app;
+pub mod pad_editor;
+pub mod playlists_view;
+pub mod settings_modal;
+pub mod sidebar_folders;
+pub mod sound_properties;
+pub mod soundpad_grid;
+pub mod theme;
+pub mod top_bar;
