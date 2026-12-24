@@ -7,7 +7,9 @@ use crate::model::config::AppConfig;
 use crate::model::pad::{OutputRouting, PadConfig, PlaybackMode};
 use crate::model::project::{PlaylistMode, Project};
 use crate::ui::pad_editor::{show_pad_editor_modal, PadEditorState};
-use crate::ui::playlists_view::{show_bottom_dock, show_playlists_full_view};
+use crate::ui::playlists_view::{
+    show_bottom_dock, show_playlist_props_modal, show_playlists_full_view,
+};
 use crate::ui::settings_modal::show_settings_modal;
 use crate::ui::sidebar_folders::{scan_directory_audio, show_folder_sidebar};
 use crate::ui::sound_properties::{
@@ -17,7 +19,8 @@ use crate::ui::soundpad_grid::show_soundpad_view;
 use crate::ui::theme;
 use crate::ui::top_bar::show_top_bar;
 use egui::{Color32, CornerRadius, RichText};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,9 +82,11 @@ pub struct SoundPadApp {
 
     pub pad_editor: Option<PadEditorState>,
     pub sound_properties: Option<SoundPropertiesState>,
+    pub playlist_props_modal: Option<usize>,
     pub settings_open: bool,
     pub new_project_name_input: Option<String>,
     pub page_rename_modal: Option<(usize, String)>,
+    pub pad_textures: HashMap<PathBuf, egui::TextureHandle>,
     pub toast: Option<(String, Instant)>,
 }
 
@@ -138,10 +143,49 @@ impl SoundPadApp {
             pending_sidebar_preview: None,
             pad_editor: None,
             sound_properties: None,
+            playlist_props_modal: None,
             settings_open: false,
             new_project_name_input: None,
             page_rename_modal: None,
+            pad_textures: HashMap::new(),
             toast: None,
+        }
+    }
+
+    pub fn ensure_pad_texture(&mut self, ctx: &egui::Context, path: &Path) {
+        if self.pad_textures.contains_key(path) {
+            return;
+        }
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(img) = image::load_from_memory(&bytes) {
+                let thumb = img.thumbnail(360, 240).to_rgba8();
+                let size = [thumb.width() as usize, thumb.height() as usize];
+                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, thumb.as_raw());
+                let tex = ctx.load_texture(
+                    path.to_string_lossy().to_string(),
+                    color_img,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.pad_textures.insert(path.to_path_buf(), tex);
+            }
+        }
+    }
+
+    pub fn pick_image_for_pad(&mut self, page: usize, slot: usize) {
+        if let Some(file) = rfd::FileDialog::new()
+            .add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        {
+            if let Some(pad) = self
+                .project
+                .pages
+                .get_mut(page)
+                .and_then(|p| p.pads.get_mut(slot))
+            {
+                pad.image_path = Some(file);
+                self.project_dirty = true;
+                self.show_toast("Imagen de referencia asignada al pad");
+            }
         }
     }
 
@@ -401,7 +445,7 @@ impl SoundPadApp {
         let key = Self::pad_voice_key(page, slot);
         let started = self
             .audio
-            .trigger_pad(&key, VoiceGroup::Pad, &pad, clip, 0.0, None);
+            .trigger_pad(&key, VoiceGroup::Pad, &pad, clip, 0.0, None, None);
         if started {
             if pad.solo_mode {
                 // Stops other non-SOLO-SAFE pads using each stopping sound's own Release time!
@@ -623,6 +667,7 @@ impl SoundPadApp {
                                 clip,
                                 pl_vol,
                                 Some(pl_route),
+                                None,
                             );
                             return;
                         }
@@ -635,10 +680,15 @@ impl SoundPadApp {
     }
 
     pub fn play_playlist_item(&mut self, pl_idx: usize, index: usize) {
-        self.play_playlist_item_internal(pl_idx, index, false);
+        self.play_playlist_item_internal(pl_idx, index, None);
     }
 
-    fn play_playlist_item_internal(&mut self, pl_idx: usize, index: usize, is_crossfade: bool) {
+    fn play_playlist_item_internal(
+        &mut self,
+        pl_idx: usize,
+        index: usize,
+        crossfade_ms: Option<f32>,
+    ) {
         let len = self.project.playlists[pl_idx].items.len();
         if len == 0 {
             return;
@@ -656,20 +706,21 @@ impl SoundPadApp {
         };
 
         let old_key = self.playlist_voice_key(pl_idx);
-        if is_crossfade {
-            // Let outgoing track fade out cleanly over its own Release time while next track starts!
-            self.audio.stop_voice(&old_key, None);
+        let fade_in_override = if let Some(xf_ms) = crossfade_ms {
+            // True broadcast Cross-Fade: fade out outgoing track over `xf_ms` while fading in incoming track!
+            self.audio.stop_voice(&old_key, Some(xf_ms));
             self.playlist_voice_slot[pl_idx] = !self.playlist_voice_slot[pl_idx];
+            Some(item.fade_in_ms.max(xf_ms * 0.75))
         } else {
-            // Stop any other lingering voice in this playlist cleanly
-            self.audio.stop_group(VoiceGroup::Playlist(pl_idx), 25.0);
+            // Stop previous playlist voice using its own Release time
+            self.audio.stop_group(VoiceGroup::Playlist(pl_idx), None);
             self.playlist_voice_slot[pl_idx] = !self.playlist_voice_slot[pl_idx];
-        }
+            None
+        };
 
         let mut play_cfg = item;
         play_cfg.playback_mode = PlaybackMode::PlayRestart;
         let pl_vol = self.project.playlists[pl_idx].volume_db;
-        // Respect per-track custom output device if set in Sound Properties!
         let override_routing = if play_cfg.output_device.is_some() {
             None
         } else {
@@ -683,6 +734,7 @@ impl SoundPadApp {
             clip,
             pl_vol,
             override_routing,
+            fade_in_override,
         );
         self.playlist_cursors[pl_idx] = idx;
         self.playlist_playing[pl_idx] = Some(idx);
@@ -690,8 +742,8 @@ impl SoundPadApp {
     }
 
     pub fn stop_playlist(&mut self, pl_idx: usize) {
-        self.audio
-            .stop_group(VoiceGroup::Playlist(pl_idx), self.project.stop_all_fade_ms);
+        // Activate each playing track's individual Release time!
+        self.audio.stop_group(VoiceGroup::Playlist(pl_idx), None);
         self.playlist_playing[pl_idx] = None;
         self.playlist_xfade_fired[pl_idx] = false;
     }
@@ -741,16 +793,16 @@ impl SoundPadApp {
     }
 
     pub fn stop_all_pads(&mut self) {
-        self.audio
-            .stop_group(VoiceGroup::Pad, self.project.stop_all_fade_ms);
+        // Activate each playing pad's own Release time!
+        self.audio.stop_group(VoiceGroup::Pad, None);
     }
 
     pub fn stop_all_playlists(&mut self) {
-        self.audio
-            .stop_group(VoiceGroup::Playlist(0), self.project.stop_all_fade_ms);
-        self.audio
-            .stop_group(VoiceGroup::Playlist(1), self.project.stop_all_fade_ms);
+        // Activate each playing playlist track's own Release time!
+        self.audio.stop_group(VoiceGroup::Playlist(0), None);
+        self.audio.stop_group(VoiceGroup::Playlist(1), None);
         self.playlist_playing = [None, None];
+        self.playlist_xfade_fired = [false, false];
     }
 
     pub fn toggle_input_recording(&mut self) {
@@ -798,7 +850,7 @@ impl SoundPadApp {
         // 2. Audio telemetry + Playlist auto-advance & real Cross-Fade
         let finished = self.audio.poll_telemetry();
 
-        // Check if any playing playlist track has CROSS-FADE TO NEXT SOUND due now!
+        // Check if any playing playlist track has Cross-Fade due now (playlist-level OR item-level)!
         for pl_idx in 0..2 {
             if self.playlist_xfade_fired[pl_idx] {
                 continue;
@@ -806,17 +858,28 @@ impl SoundPadApp {
             let Some(cur) = self.playlist_playing[pl_idx] else {
                 continue;
             };
-            let Some(item) = self.project.playlists[pl_idx].items.get(cur) else {
+            let pl = &self.project.playlists[pl_idx];
+            let Some(item) = pl.items.get(cur) else {
                 continue;
             };
-            if !item.playlist_crossfade_next || item.playlist_stop_at_end {
+            if item.playlist_stop_at_end {
                 continue;
             }
+            let xfade_ms = if pl.crossfade_enabled && pl.crossfade_ms >= 50.0 {
+                Some(pl.crossfade_ms)
+            } else if item.playlist_crossfade_next {
+                Some(item.release_ms.max(250.0))
+            } else {
+                None
+            };
+            let Some(xf_ms) = xfade_ms else {
+                continue;
+            };
             if let Some(tel) = self.active_playlist_telemetry(pl_idx) {
-                if !tel.paused && !tel.stopping && tel.real_remaining_ms <= item.release_ms as f64 {
+                if !tel.paused && !tel.stopping && tel.real_remaining_ms <= xf_ms as f64 {
                     if let Some(next_idx) = self.compute_next_playlist_index(pl_idx, cur) {
                         self.playlist_xfade_fired[pl_idx] = true;
-                        self.play_playlist_item_internal(pl_idx, next_idx, true);
+                        self.play_playlist_item_internal(pl_idx, next_idx, Some(xf_ms));
                     }
                 }
             }
@@ -977,6 +1040,7 @@ impl eframe::App for SoundPadApp {
         // Native OS Popup Windows
         show_pad_editor_modal(self, ctx);
         show_sound_properties_modal(self, ctx);
+        show_playlist_props_modal(self, ctx);
         show_settings_modal(self, ctx);
 
         // Native OS Popup for Page Rename / Manage
@@ -1018,21 +1082,21 @@ impl eframe::App for SoundPadApp {
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("✓ Guardar").strong())
+                                    egui::Button::new(RichText::new("Guardar").strong())
                                         .fill(theme::ACCENT_EMERALD),
                                 )
                                 .clicked()
                             {
                                 save = true;
                             }
-                            if ui.button("📋 Duplicar").clicked() {
+                            if ui.button("Duplicar").clicked() {
                                 duplicate = true;
                             }
                             if can_delete
                                 && ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("🗑 Eliminar").color(Color32::WHITE),
+                                            RichText::new("Eliminar").color(Color32::WHITE),
                                         )
                                         .fill(theme::ACCENT_RED),
                                     )
@@ -1065,8 +1129,9 @@ impl eframe::App for SoundPadApp {
             }
         }
 
-        // Floating drag preview badge when dragging a file from Sidebar
+        // Floating drag preview badge when dragging a file from Sidebar (clean cursor, no emoji!)
         if let Some(drag_path) = &self.dragged_file {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             if let Some(pos) = ctx.pointer_hover_pos() {
                 let name = drag_path
                     .file_name()
@@ -1080,11 +1145,11 @@ impl eframe::App for SoundPadApp {
                         egui::Frame::NONE
                             .fill(theme::ACCENT_BLUE)
                             .corner_radius(CornerRadius::same(6))
-                            .inner_margin(egui::Margin::symmetric(8, 4))
+                            .inner_margin(egui::Margin::symmetric(10, 5))
                             .show(ui, |ui| {
                                 ui.label(
-                                    RichText::new(format!("🎵 {}", name))
-                                        .size(12.0)
+                                    RichText::new(name)
+                                        .size(12.5)
                                         .strong()
                                         .color(Color32::WHITE),
                                 );

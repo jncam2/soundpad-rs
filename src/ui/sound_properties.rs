@@ -2,6 +2,7 @@ use crate::model::pad::{
     LoopMode, MidiChannelMode, OutputRouting, PadConfig, PlaybackMode, PAD_PALETTE,
 };
 use crate::ui::app::{EditorTarget, SoundPadApp};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use egui::{Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind, Vec2};
 
@@ -159,7 +160,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                                     let learn_btn = egui::Button::new(
                                         RichText::new(if state.midi_learning {
-                                            "🔴 Esperando MIDI..."
+                                            "Esperando MIDI..."
                                         } else {
                                             "Learn"
                                         })
@@ -207,7 +208,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                         &mut state.pad.playlist_stop_at_end,
                                         "STOP PLAYLIST AT END OF SOUND",
                                         "Otherwise playlist will continue on next item...",
-                                        "⬇",
+                                        "STOP",
                                         theme::ACCENT_RED,
                                         Color32::WHITE,
                                     );
@@ -217,7 +218,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                         &mut state.pad.playlist_loop_at_end,
                                         "LOOP PLAYLIST AT END OF SOUND",
                                         "Playlist will restart from first item of the block...",
-                                        "⬆",
+                                        "LOOP",
                                         theme::ACCENT_AMBER,
                                         Color32::BLACK,
                                     );
@@ -227,7 +228,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                         &mut state.pad.playlist_crossfade_next,
                                         "CROSS-FADE TO NEXT SOUND",
                                         "Next item will start 'release time' before end of sound...",
-                                        "🔀",
+                                        "XFADE",
                                         theme::ACCENT_CYAN,
                                         Color32::BLACK,
                                     );
@@ -265,7 +266,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                             &mut state.pad.timeline_play,
                                             "TIMELINE PLAY",
                                             "Transport Play button",
-                                            "▶",
+                                            "PLAY",
                                             theme::ACCENT_EMERALD,
                                             Color32::WHITE,
                                         );
@@ -274,7 +275,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                             &mut state.pad.timeline_stop,
                                             "TIMELINE STOP",
                                             "Transport Stop button",
-                                            "■",
+                                            "STOP",
                                             theme::ACCENT_RED,
                                             Color32::WHITE,
                                         );
@@ -373,13 +374,31 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                             cols[1].add_space(6.0);
 
-                            // 7. Display Mode (BIG DISPLAY + Button Color)
-                            section_card(&mut cols[1], "Display Mode", |ui| {
+                            // 7. Display Mode (BIG DISPLAY, Custom Font Size, Reference Image, Button Color)
+                            section_card(&mut cols[1], "Display Mode (Texto, Imagen y Color)", |ui| {
                                 ui.horizontal(|ui| {
                                     ui.checkbox(
                                         &mut state.pad.big_display,
-                                        RichText::new("BIG DISPLAY (Texto grande)").strong(),
+                                        RichText::new("BIG DISPLAY").strong(),
                                     );
+                                    ui.separator();
+                                    ui.label(RichText::new("Texto:").size(11.5).color(theme::TEXT_MUTED));
+                                    let mut custom_sz = state.pad.effective_font_size();
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut custom_sz)
+                                                .range(10.0..=40.0)
+                                                .speed(0.5)
+                                                .suffix(" px"),
+                                        )
+                                        .changed()
+                                    {
+                                        state.pad.font_size = custom_sz;
+                                    }
+                                    if state.pad.font_size > 0.0 && ui.small_button("Auto").clicked() {
+                                        state.pad.font_size = 0.0;
+                                    }
+
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -395,7 +414,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                         },
                                     );
                                 });
-                                ui.add_space(3.0);
+                                ui.add_space(4.0);
                                 ui.horizontal(|ui| {
                                     for c in PAD_PALETTE {
                                         let selected = state.pad.color == c;
@@ -421,6 +440,40 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                         }
                                     }
                                 });
+                                ui.add_space(4.0);
+                                // Reference image selector
+                                ui.horizontal(|ui| {
+                                    if icons::icon_label_btn(
+                                        ui,
+                                        Icon::Image,
+                                        "Imagen de referencia...",
+                                        theme::BG_CARD,
+                                        Color32::WHITE,
+                                    )
+                                    .clicked()
+                                    {
+                                        if let Some(img) = rfd::FileDialog::new()
+                                            .add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"])
+                                            .pick_file()
+                                        {
+                                            state.pad.image_path = Some(img);
+                                        }
+                                    }
+                                    if let Some(p) = &state.pad.image_path {
+                                        let fname = p
+                                            .file_name()
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("imagen");
+                                        ui.label(
+                                            RichText::new(fname)
+                                                .size(11.0)
+                                                .color(theme::ACCENT_CYAN),
+                                        );
+                                        if ui.small_button("Quitar").clicked() {
+                                            state.pad.image_path = None;
+                                        }
+                                    }
+                                });
                             });
 
                             cols[1].add_space(6.0);
@@ -428,7 +481,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                             // 8. Audio Output Routing (Per-Track Device + Bus + Multi-Channel + Monitoring)
                             section_card(
                                 &mut cols[1],
-                                "🔊 Salida de Audio de este Track (Routing)",
+                                "Salida de Audio de este Track (Routing)",
                                 |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label("Salida directa:");
@@ -464,10 +517,15 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                                     }
                                                 }
                                             });
-                                        if ui
-                                            .small_button("🔄")
-                                            .on_hover_text("Refrescar salidas de Windows")
-                                            .clicked()
+                                        if icons::icon_btn(
+                                            ui,
+                                            Icon::Refresh,
+                                            Vec2::splat(22.0),
+                                            theme::BG_CARD,
+                                            theme::TEXT_PRIMARY,
+                                            "Refrescar salidas de Windows",
+                                        )
+                                        .clicked()
                                         {
                                             refresh_audio_devices = true;
                                         }
@@ -519,7 +577,7 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                     ui.horizontal(|ui| {
                                         ui.checkbox(
                                             &mut state.pad.monitoring_enabled,
-                                            "🎧 Enviar copia a Monitor (Cue)",
+                                            "Enviar copia a Monitor (Cue)",
                                         );
                                     });
                                 },
@@ -527,8 +585,8 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                             cols[1].add_space(6.0);
 
-                            // 9. Gain / Pitch + Channel 1..8 Gains
-                            section_card(&mut cols[1], "Gain / Pitch & Channel 1–8", |ui| {
+                            // 9. Gain / Pitch (true semitone transposition) + Channel 1..8 Gains
+                            section_card(&mut cols[1], "Gain / Pitch (Tono) & Channel 1–8", |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label("Main Gain:");
                                     ui.add(
@@ -540,16 +598,23 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                     );
                                     ui.separator();
                                     ui.label("Pitch:");
-                                    ui.add(
-                                        egui::DragValue::new(&mut state.pad.pitch_ratio)
-                                            .range(0.25..=4.0)
-                                            .speed(0.005)
-                                            .fixed_decimals(4)
-                                            .prefix("×"),
-                                    );
+                                    let mut st = state.pad.semitones();
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut st)
+                                                .range(-12.0..=12.0)
+                                                .speed(0.1)
+                                                .fixed_decimals(1)
+                                                .suffix(" st"),
+                                        )
+                                        .changed()
+                                    {
+                                        state.pad.set_semitones(st);
+                                    }
                                     if ui.small_button("Reset").clicked() {
                                         state.pad.gain_db = 0.0;
                                         state.pad.pitch_ratio = 1.0;
+                                        state.pad.speed_ratio = 1.0;
                                         state.pad.channel_gains_db = [0.0; 8];
                                     }
                                 });
@@ -592,18 +657,14 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 // Ok / Cancel Footer
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("✓ Ok — Aplicar Propiedades")
-                                        .size(13.0)
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(theme::ACCENT_EMERALD)
-                                .min_size(Vec2::new(190.0, 32.0)),
-                            )
-                            .clicked()
+                        if icons::icon_label_btn(
+                            ui,
+                            Icon::Check,
+                            "Ok — Aplicar Propiedades",
+                            theme::ACCENT_EMERALD,
+                            Color32::WHITE,
+                        )
+                        .clicked()
                         {
                             save_clicked = true;
                         }

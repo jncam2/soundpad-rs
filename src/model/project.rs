@@ -44,6 +44,10 @@ impl PlaylistMode {
     }
 }
 
+fn default_crossfade_ms() -> f32 {
+    2500.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Playlist {
     pub name: String,
@@ -51,6 +55,10 @@ pub struct Playlist {
     pub mode: PlaylistMode,
     pub routing: OutputRouting,
     pub volume_db: f32,
+    #[serde(default)]
+    pub crossfade_enabled: bool,
+    #[serde(default = "default_crossfade_ms")]
+    pub crossfade_ms: f32,
 }
 
 impl Playlist {
@@ -61,6 +69,8 @@ impl Playlist {
             mode: PlaylistMode::Sequential,
             routing: OutputRouting::Main,
             volume_db: 0.0,
+            crossfade_enabled: false,
+            crossfade_ms: default_crossfade_ms(),
         }
     }
 
@@ -212,6 +222,21 @@ impl Project {
             copied_map.insert(canonical, rel_path.clone());
             pad.audio_path = Some(rel_path);
             copied_count += 1;
+
+            // Also bundle optional reference image if present
+            if let Some(img_raw) = pad.image_path.clone() {
+                let img_resolved = Self::resolve_path(current_project_path, &img_raw);
+                if img_resolved.exists() {
+                    let img_dir = dest_dir.join("images");
+                    let _ = fs::create_dir_all(&img_dir);
+                    if let Some(fname) = img_resolved.file_name() {
+                        let dst_img = img_dir.join(fname);
+                        if fs::copy(&img_resolved, &dst_img).is_ok() {
+                            pad.image_path = Some(PathBuf::from("images").join(fname));
+                        }
+                    }
+                }
+            }
             Ok(())
         };
 

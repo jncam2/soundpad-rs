@@ -43,6 +43,7 @@ pub struct VoiceStartParams {
     pub gain_l_db: f32,
     pub gain_r_db: f32,
     pub pitch_ratio: f32,
+    pub speed_ratio: f32,
     pub fade_in_ms: f32,
     pub fade_out_ms: f32,
     pub attack_ms: f32,
@@ -66,7 +67,7 @@ pub enum MixerCommand {
     },
     StopGroup {
         group: VoiceGroup,
-        fade_ms: f32,
+        fade_ms: Option<f32>,
     },
     StopNonSoloSafe {
         except_voice_key: String,
@@ -77,6 +78,7 @@ pub enum MixerCommand {
         gain_l_db: f32,
         gain_r_db: f32,
         pitch_ratio: f32,
+        speed_ratio: f32,
         loop_mode: LoopMode,
     },
     SetBusVolume(f32),
@@ -145,6 +147,13 @@ struct ActiveVoice {
     gain_l: f32,
     gain_r: f32,
     pitch_ratio: f32,
+    speed_ratio: f32,
+    /// Dual-window Hann overlap-add grain state for true pitch shift without changing speed.
+    grain_len_out: f64,
+    grain_phi_a: f64,
+    grain_phi_b: f64,
+    grain_anchor_a: f64,
+    grain_anchor_b: f64,
     fade_in_frames: f64,
     fade_out_frames: f64,
     attack_frames: f64,
@@ -187,7 +196,13 @@ impl ActiveVoice {
             end_frame,
             gain_l,
             gain_r,
-            pitch_ratio: p.pitch_ratio.clamp(0.25, 4.0),
+            pitch_ratio: p.pitch_ratio.clamp(0.5, 2.0),
+            speed_ratio: p.speed_ratio.clamp(0.25, 4.0),
+            grain_len_out: (0.042 * bus_sr).max(256.0),
+            grain_phi_a: 0.0,
+            grain_phi_b: 0.5,
+            grain_anchor_a: start_frame,
+            grain_anchor_b: start_frame,
             fade_in_frames: (p.fade_in_ms.max(0.0) as f64 / 1000.0) * clip_sr,
             fade_out_frames: (p.fade_out_ms.max(0.0) as f64 / 1000.0) * clip_sr,
             attack_frames: ((p.attack_ms.max(0.5) as f64 / 1000.0) * bus_sr).max(1.0),
@@ -305,6 +320,8 @@ impl BusMixer {
                     if !v.stopping && v.will_loop_again() {
                         v.loops_completed += 1;
                         v.pos_frames = v.start_frame;
+                        v.grain_anchor_a = v.start_frame;
+                        v.grain_anchor_b = v.start_frame;
                     } else {
                         let natural = !v.stopping;
                         let removed = self.voices.swap_remove(idx);
@@ -315,13 +332,38 @@ impl BusMixer {
                     }
                 }
 
-                // Linear interpolation for pitch & sample-rate conversion
-                let i0 = (v.pos_frames as usize).min(clip_frames - 1);
-                let i1 = (i0 + 1).min(clip_frames - 1);
-                let frac = (v.pos_frames - i0 as f64) as f32;
+                // True sample playback + Dual-Window Hann Overlap-Add Pitch Shift (preserves speed!)
+                let base_step = (v.clip.sample_rate as f64 / self.bus_sr) * (v.speed_ratio as f64);
+                let (s_l, s_r) = if (v.pitch_ratio - 1.0).abs() < 1e-4 {
+                    read_interpolated(&v.clip, v.pos_frames, clip_frames)
+                } else {
+                    let pitch_step = base_step * (v.pitch_ratio as f64);
+                    let pos_a = (v.grain_anchor_a + v.grain_phi_a * v.grain_len_out * pitch_step)
+                        .clamp(v.start_frame, (v.end_frame - 1.0).max(v.start_frame));
+                    let pos_b = (v.grain_anchor_b + v.grain_phi_b * v.grain_len_out * pitch_step)
+                        .clamp(v.start_frame, (v.end_frame - 1.0).max(v.start_frame));
 
-                let s_l = v.clip.samples_l[i0] * (1.0 - frac) + v.clip.samples_l[i1] * frac;
-                let s_r = v.clip.samples_r[i0] * (1.0 - frac) + v.clip.samples_r[i1] * frac;
+                    let (la, ra) = read_interpolated(&v.clip, pos_a, clip_frames);
+                    let (lb, rb) = read_interpolated(&v.clip, pos_b, clip_frames);
+
+                    // Raised-cosine Hann windows shifted by 0.5 -> w_a + w_b == 1.0 identically!
+                    let w_a = 0.5 * (1.0 - (std::f64::consts::TAU * v.grain_phi_a).cos()) as f32;
+                    let w_b = 1.0 - w_a;
+
+                    let d_phi = 1.0 / v.grain_len_out;
+                    v.grain_phi_a += d_phi;
+                    if v.grain_phi_a >= 1.0 {
+                        v.grain_phi_a -= 1.0;
+                        v.grain_anchor_a = v.pos_frames;
+                    }
+                    v.grain_phi_b += d_phi;
+                    if v.grain_phi_b >= 1.0 {
+                        v.grain_phi_b -= 1.0;
+                        v.grain_anchor_b = v.pos_frames;
+                    }
+
+                    (la * w_a + lb * w_b, ra * w_a + rb * w_b)
+                };
 
                 // Envelope computation: Attack + Fade In + Fade Out + Stop Release
                 let mut env = 1.0_f32;
@@ -375,8 +417,7 @@ impl BusMixer {
                     v.peak_r = ar;
                 }
 
-                let step = (v.clip.sample_rate as f64 / self.bus_sr) * (v.pitch_ratio as f64);
-                v.pos_frames += step;
+                v.pos_frames += base_step;
                 v.elapsed_output_frames += 1.0;
                 idx += 1;
             }
@@ -428,7 +469,7 @@ impl BusMixer {
                     let pos_ms = (v.pos_frames / clip_sr) * 1000.0;
                     let start_ms = (v.start_frame / clip_sr) * 1000.0;
                     let end_ms = (v.end_frame / clip_sr) * 1000.0;
-                    let real_rem = ((end_ms - pos_ms).max(0.0)) / (v.pitch_ratio as f64);
+                    let real_rem = ((end_ms - pos_ms).max(0.0)) / (v.speed_ratio as f64);
                     snapshot.push(VoiceTelemetry {
                         voice_key: v.voice_key.clone(),
                         group: v.group,
@@ -484,7 +525,8 @@ impl BusMixer {
                 MixerCommand::StopGroup { group, fade_ms } => {
                     for v in &mut self.voices {
                         if v.group == group {
-                            v.begin_stop(Some(fade_ms), self.bus_sr);
+                            // `None` activates each voice's own individual Release time!
+                            v.begin_stop(fade_ms, self.bus_sr);
                         }
                     }
                 }
@@ -505,6 +547,7 @@ impl BusMixer {
                     gain_l_db,
                     gain_r_db,
                     pitch_ratio,
+                    speed_ratio,
                     loop_mode,
                 } => {
                     let gl = db_to_linear(gain_db + gain_l_db);
@@ -513,7 +556,8 @@ impl BusMixer {
                         if v.voice_key == voice_key {
                             v.gain_l = gl;
                             v.gain_r = gr;
-                            v.pitch_ratio = pitch_ratio.clamp(0.25, 4.0);
+                            v.pitch_ratio = pitch_ratio.clamp(0.5, 2.0);
+                            v.speed_ratio = speed_ratio.clamp(0.25, 4.0);
                             v.loop_mode = loop_mode;
                         }
                     }
@@ -524,6 +568,16 @@ impl BusMixer {
             }
         }
     }
+}
+
+#[inline]
+fn read_interpolated(clip: &DecodedClip, pos_frames: f64, clip_frames: usize) -> (f32, f32) {
+    let i0 = (pos_frames as usize).min(clip_frames - 1);
+    let i1 = (i0 + 1).min(clip_frames - 1);
+    let frac = (pos_frames - i0 as f64) as f32;
+    let l = clip.samples_l[i0] * (1.0 - frac) + clip.samples_l[i1] * frac;
+    let r = clip.samples_r[i0] * (1.0 - frac) + clip.samples_r[i1] * frac;
+    (l, r)
 }
 
 #[inline]
@@ -565,6 +619,7 @@ mod tests {
                 gain_l_db: 0.0,
                 gain_r_db: 0.0,
                 pitch_ratio: 1.0,
+                speed_ratio: 1.0,
                 fade_in_ms: 0.0,
                 fade_out_ms: 0.0,
                 attack_ms: 1.0,
@@ -608,6 +663,7 @@ mod tests {
                 gain_l_db: 0.0,
                 gain_r_db: 0.0,
                 pitch_ratio: 1.0,
+                speed_ratio: 1.0,
                 fade_in_ms: 0.0,
                 fade_out_ms: 0.0,
                 attack_ms: 1.0,
@@ -632,6 +688,7 @@ mod tests {
                 gain_l_db: 0.0,
                 gain_r_db: 0.0,
                 pitch_ratio: 1.0,
+                speed_ratio: 1.0,
                 fade_in_ms: 0.0,
                 fade_out_ms: 0.0,
                 attack_ms: 1.0,
@@ -660,5 +717,64 @@ mod tests {
         assert!(va.stopping);
         assert!((va.stop_fade_frames - 24000.0).abs() < 1.0); // Uses voice A's 500ms release!
         assert!(!vb.stopping); // SOLO SAFE untouched!
+    }
+
+    #[test]
+    fn test_true_pitch_shift_preserves_speed_and_shifts_frequency() {
+        let sr = 48_000usize;
+        let len = sr; // 1.0 second clip of 440 Hz sine
+        let sine: Vec<f32> = (0..len)
+            .map(|i| (std::f32::consts::TAU * 440.0 * (i as f32) / (sr as f32)).sin() * 0.6)
+            .collect();
+        let clip = Arc::new(build_clip(sr as u32, sine.clone(), sine));
+
+        let (cmd_tx, cmd_rx) = unbounded();
+        let (tel_tx, _tel_rx) = unbounded();
+        let meters = Arc::new(BusSharedMeters::new());
+        let mut mixer = BusMixer::new(BusId::Main, sr as u32, 1.0, cmd_rx, tel_tx, meters, None);
+
+        // Shift +12 semitones (2.0x frequency = ~880 Hz), speed_ratio = 1.0 (still 1.0s duration!)
+        cmd_tx
+            .send(MixerCommand::StartVoice(VoiceStartParams {
+                voice_key: "pitch".into(),
+                group: VoiceGroup::Pad,
+                clip,
+                start_ms: 0.0,
+                end_ms: None,
+                gain_db: 0.0,
+                gain_l_db: 0.0,
+                gain_r_db: 0.0,
+                pitch_ratio: 2.0,
+                speed_ratio: 1.0,
+                fade_in_ms: 0.0,
+                fade_out_ms: 0.0,
+                attack_ms: 1.0,
+                release_ms: 10.0,
+                loop_mode: LoopMode::Off,
+                channel_pair: 0,
+                solo_safe: false,
+                allow_overlap: false,
+                report_telemetry: true,
+            }))
+            .unwrap();
+
+        let mut buf = vec![0.0_f32; (sr / 2) * 2]; // 0.5 seconds
+        mixer.process_interleaved(&mut buf, 2);
+
+        // Voice must STILL be playing at 0.5s (speed preserved = 1.0s duration!)
+        assert_eq!(mixer.voices.len(), 1);
+        assert!((mixer.voices[0].pos_frames - (sr as f64 * 0.5)).abs() < 4.0);
+
+        // Count positive zero crossings in steady region (0.1s..0.4s = 0.3s) -> ~880 Hz => ~264 cycles
+        let start = (sr as f32 * 0.1) as usize;
+        let end = (sr as f32 * 0.4) as usize;
+        let mut crossings = 0usize;
+        for f in start..end {
+            if buf[(f - 1) * 2] <= 0.0 && buf[f * 2] > 0.0 {
+                crossings += 1;
+            }
+        }
+        let est_hz = crossings as f32 / 0.3;
+        assert!(est_hz > 800.0 && est_hz < 960.0, "expected ~880Hz, got {}", est_hz);
     }
 }

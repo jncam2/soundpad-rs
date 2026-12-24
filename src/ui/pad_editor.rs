@@ -6,6 +6,7 @@ use crate::model::pad::{
 };
 use crate::model::project::Project;
 use crate::ui::app::{EditorTarget, SoundPadApp};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 use std::sync::Arc;
@@ -129,12 +130,30 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                         editor.zoom = 1.0;
                         editor.scroll_frac = 0.0;
                     }
-                    if ui.button("🔍 −").on_hover_text("Zoom Out").clicked() {
+                    if icons::icon_btn(
+                        ui,
+                        Icon::Minus,
+                        Vec2::splat(24.0),
+                        theme::BG_CARD,
+                        theme::TEXT_PRIMARY,
+                        "Zoom Out",
+                    )
+                    .clicked()
+                    {
                         editor.zoom = (editor.zoom / 1.5).max(1.0);
                         let max_scroll = (1.0 - 1.0 / editor.zoom).max(0.0);
                         editor.scroll_frac = editor.scroll_frac.min(max_scroll);
                     }
-                    if ui.button("🔍 +").on_hover_text("Zoom In").clicked() {
+                    if icons::icon_btn(
+                        ui,
+                        Icon::Plus,
+                        Vec2::splat(24.0),
+                        theme::BG_CARD,
+                        theme::TEXT_PRIMARY,
+                        "Zoom In",
+                    )
+                    .clicked()
+                    {
                         editor.zoom = (editor.zoom * 1.5).min(40.0);
                     }
                     ui.label(
@@ -208,7 +227,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                             if let Some(c) = &clip {
                                 if ui
                                     .add(
-                                        egui::Button::new("⚡ Normalize (-0.5 dB)")
+                                        egui::Button::new("Normalize (-0.5 dB)")
                                             .fill(theme::BG_ELEVATED),
                                     )
                                     .clicked()
@@ -251,23 +270,11 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                             }
                         });
 
-                        // Col 2: Pitch, Semitones & Pitch by Duration
-                        cols[1].label(RichText::new("Pitch y Velocidad").strong().size(12.5).color(theme::ACCENT_AMBER));
-                        cols[1].horizontal(|ui| {
-                            if ui
-                                .add(
-                                    egui::Slider::new(&mut editor.pad.pitch_ratio, 0.5..=2.0)
-                                        .prefix("×")
-                                        .fixed_decimals(4)
-                                        .text("Pitch"),
-                                )
-                                .changed()
-                            {
-                                editor.target_duration_text =
-                                    format_time_ms(editor.pad.real_duration_ms(clip_duration_ms));
-                                live_params_changed = true;
-                            }
-                        });
+                        // Col 2: True Pitch Shift (tonality without changing speed!) + Independent Speed/Duration
+                        cols[1].label(
+                            icons::bold_text("Pitch (Tonalidad sin cambiar velocidad)", 12.5)
+                                .color(theme::ACCENT_AMBER),
+                        );
                         cols[1].horizontal(|ui| {
                             let mut st = editor.pad.semitones();
                             if ui
@@ -275,17 +282,35 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                     egui::Slider::new(&mut st, -12.0..=12.0)
                                         .suffix(" st")
                                         .fixed_decimals(1)
-                                        .text("1/2T"),
+                                        .text("Tono (1/2T)"),
                                 )
+                                .on_hover_text("Cambia la tonalidad en semitonos conservando la velocidad original")
                                 .changed()
                             {
                                 editor.pad.set_semitones(st);
+                                live_params_changed = true;
+                            }
+                            if ui.small_button("0 st").clicked() {
+                                editor.pad.pitch_ratio = 1.0;
+                                live_params_changed = true;
+                            }
+                        });
+                        cols[1].horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut editor.pad.speed_ratio, 0.5..=2.0)
+                                        .prefix("x")
+                                        .fixed_decimals(3)
+                                        .text("Velocidad"),
+                                )
+                                .changed()
+                            {
                                 editor.target_duration_text =
                                     format_time_ms(editor.pad.real_duration_ms(clip_duration_ms));
                                 live_params_changed = true;
                             }
-                            if ui.small_button("1.0").clicked() {
-                                editor.pad.pitch_ratio = 1.0;
+                            if ui.small_button("1x").clicked() {
+                                editor.pad.speed_ratio = 1.0;
                                 editor.target_duration_text =
                                     format_time_ms(editor.pad.real_duration_ms(clip_duration_ms));
                                 live_params_changed = true;
@@ -295,19 +320,19 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                             ui.label(RichText::new("Duración:").size(11.5));
                             ui.add(
                                 egui::TextEdit::singleline(&mut editor.target_duration_text)
-                                    .desired_width(92.0)
+                                    .desired_width(88.0)
                                     .font(egui::TextStyle::Monospace),
                             );
                             if ui
                                 .small_button("Ajustar")
-                                .on_hover_text("Calcula el Pitch exacto para lograr esta duración")
+                                .on_hover_text("Ajusta la velocidad para lograr exactamente esta duración")
                                 .clicked()
                             {
                                 if let Some(target_ms) = parse_time_ms(&editor.target_duration_text)
                                 {
                                     editor
                                         .pad
-                                        .set_pitch_by_duration(target_ms, clip_duration_ms);
+                                        .set_speed_by_duration(target_ms, clip_duration_ms);
                                     editor.target_duration_text = format_time_ms(
                                         editor.pad.real_duration_ms(clip_duration_ms),
                                     );
@@ -402,25 +427,36 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                         ui.separator();
 
-                        // Local Transport
+                        // Local Transport (clean vector icons)
                         ui.vertical(|ui| {
                             ui.label(RichText::new("Transporte Local").size(11.0).color(theme::TEXT_MUTED));
                             ui.horizontal(|ui| {
-                                if ui.button("⏮").on_hover_text("Pre-escuchar desde Start Point").clicked() {
+                                if icons::icon_btn(
+                                    ui,
+                                    Icon::Prev,
+                                    Vec2::splat(26.0),
+                                    theme::BG_CARD,
+                                    theme::TEXT_PRIMARY,
+                                    "Pre-escuchar desde Start Point",
+                                )
+                                .clicked()
+                                {
                                     trigger_preview = Some(Some(editor.pad.start_ms));
                                 }
                                 let playing = preview_tel.is_some();
-                                if ui
-                                    .add(
-                                        egui::Button::new(if playing { "⏹" } else { "▶" })
-                                            .fill(if playing {
-                                                theme::ACCENT_EMERALD
-                                            } else {
-                                                theme::ACCENT_BLUE
-                                            }),
-                                    )
-                                    .on_hover_text("Play / Stop pre-escucha")
-                                    .clicked()
+                                if icons::icon_btn(
+                                    ui,
+                                    if playing { Icon::Stop } else { Icon::Play },
+                                    Vec2::splat(26.0),
+                                    if playing {
+                                        theme::ACCENT_EMERALD
+                                    } else {
+                                        theme::ACCENT_BLUE
+                                    },
+                                    Color32::WHITE,
+                                    "Play / Stop pre-escucha",
+                                )
+                                .clicked()
                                 {
                                     if playing {
                                         stop_preview = true;
@@ -429,7 +465,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                                     }
                                 }
                                 if ui
-                                    .button("⏭ -3s")
+                                    .button("-3s")
                                     .on_hover_text("Escuchar los últimos 3 segundos antes del End Point")
                                     .clicked()
                                 {
@@ -443,7 +479,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut editor.preview_on_monitor, "🎧 Pre-escuchar en Monitor (Cue)");
+                        ui.checkbox(&mut editor.preview_on_monitor, "Pre-escuchar en Monitor (Cue)");
                     });
 
                     ui.separator();
@@ -553,7 +589,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                     // Global Hotkey assignment
                     ui.horizontal(|ui| {
-                        ui.label("⌨ Atajo:");
+                        ui.label("Atajo:");
                         ui.checkbox(&mut editor.hotkey_ctrl, "Ctrl");
                         ui.checkbox(&mut editor.hotkey_alt, "Alt");
                         ui.checkbox(&mut editor.hotkey_shift, "Shift");
@@ -582,7 +618,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                     // MIDI Learn
                     ui.horizontal(|ui| {
-                        ui.label("🎹 MIDI:");
+                        ui.label("MIDI:");
                         let midi_txt = editor
                             .pad
                             .midi
@@ -591,7 +627,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                         theme::badge(ui, &midi_txt, theme::BG_DARK, theme::ACCENT_CYAN);
 
                         let learn_btn = egui::Button::new(if editor.midi_learning {
-                            "🔴 Esperando MIDI..."
+                            "Esperando MIDI..."
                         } else {
                             "MIDI Learn"
                         })
@@ -603,7 +639,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                         if ui.add(learn_btn).clicked() {
                             editor.midi_learning = !editor.midi_learning;
                         }
-                        if editor.pad.midi.is_some() && ui.small_button("×").clicked() {
+                        if editor.pad.midi.is_some() && ui.small_button("x").clicked() {
                             editor.pad.midi = None;
                         }
                     });
@@ -612,32 +648,37 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
             ui.add_space(8.0);
 
-            // Footer buttons (Properties + Change Audio + Monitoring 001..008 + Ok/Cancel)
+            // Footer buttons (Properties + Change Audio + Monitoring 01..08 + Ok/Cancel)
             ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("⚙ Properties")
-                                .size(13.0)
-                                .strong()
-                                .color(Color32::BLACK),
-                        )
-                        .fill(theme::ACCENT_AMBER),
-                    )
-                    .on_hover_text("Abrir Sound Properties (Salidas por track, SOLO, Timeline, MIDI, Channel 1-8)")
-                    .clicked()
+                if icons::icon_label_btn(
+                    ui,
+                    Icon::Gear,
+                    "Properties",
+                    theme::ACCENT_AMBER,
+                    Color32::BLACK,
+                )
+                .on_hover_text("Abrir Sound Properties (Salidas por track, Texto, Imagen, Solo, MIDI, Channel 1-8)")
+                .clicked()
                 {
                     open_properties = true;
                 }
 
-                if ui.button("📂 Cambiar Audio...").clicked() {
+                if icons::icon_label_btn(
+                    ui,
+                    Icon::Folder,
+                    "Cambiar Audio",
+                    theme::BG_CARD,
+                    Color32::WHITE,
+                )
+                .clicked()
+                {
                     change_file = true;
                 }
 
                 ui.separator();
 
-                // Monitoring quick strip (like MT32 Monitoring 001..008)
-                ui.checkbox(&mut editor.pad.monitoring_enabled, "🎧 Mon");
+                // Monitoring quick strip
+                ui.checkbox(&mut editor.pad.monitoring_enabled, "Mon Cue");
                 for ch in 0..8 {
                     let active = editor.pad.monitoring_channels[ch];
                     let btn = egui::Button::new(
@@ -657,12 +698,14 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("✓ Guardar Cambios").strong())
-                                .fill(theme::ACCENT_EMERALD),
-                        )
-                        .clicked()
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Check,
+                        "Guardar Cambios",
+                        theme::ACCENT_EMERALD,
+                        Color32::WHITE,
+                    )
+                    .clicked()
                     {
                         save_and_close = true;
                     }

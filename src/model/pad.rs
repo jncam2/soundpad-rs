@@ -188,6 +188,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_one() -> f32 {
+    1.0
+}
+
 fn default_channel_gains() -> [f32; 8] {
     [0.0; 8]
 }
@@ -210,7 +214,11 @@ pub struct PadConfig {
     pub gain_r_db: f32,
     #[serde(default = "default_channel_gains")]
     pub channel_gains_db: [f32; 8],
+    /// Musical pitch transposition ratio (changes pitch WITHOUT changing playback speed!).
     pub pitch_ratio: f32,
+    /// Independent playback speed/tempo ratio (1.0 = normal speed).
+    #[serde(default = "default_one")]
+    pub speed_ratio: f32,
     pub fade_in_ms: f32,
     pub fade_out_ms: f32,
     pub attack_ms: f32,
@@ -254,6 +262,12 @@ pub struct PadConfig {
     /// BIG DISPLAY: render pad title in large bold font.
     #[serde(default)]
     pub big_display: bool,
+    /// Custom title font size in px (0.0 = auto default 18px, or 24px with BIG DISPLAY).
+    #[serde(default)]
+    pub font_size: f32,
+    /// Optional reference image displayed inside the pad card.
+    #[serde(default)]
+    pub image_path: Option<PathBuf>,
     /// Playlist Control: stop playlist when this sound ends.
     #[serde(default)]
     pub playlist_stop_at_end: bool,
@@ -281,6 +295,7 @@ impl PadConfig {
             gain_r_db: 0.0,
             channel_gains_db: [0.0; 8],
             pitch_ratio: 1.0,
+            speed_ratio: 1.0,
             fade_in_ms: 0.0,
             fade_out_ms: 0.0,
             attack_ms: 1.0,
@@ -302,6 +317,8 @@ impl PadConfig {
             timeline_play: false,
             timeline_stop: false,
             big_display: false,
+            font_size: 0.0,
+            image_path: None,
             playlist_stop_at_end: false,
             playlist_loop_at_end: false,
             playlist_crossfade_next: false,
@@ -350,12 +367,14 @@ impl PadConfig {
         self.gain_l_db = 0.0;
         self.gain_r_db = 0.0;
         self.pitch_ratio = 1.0;
+        self.speed_ratio = 1.0;
         self.fade_in_ms = 0.0;
         self.fade_out_ms = 0.0;
         self.attack_ms = 1.0;
         self.release_ms = 50.0;
         self.playback_mode = PlaybackMode::PlayStop;
         self.loop_mode = LoopMode::Off;
+        self.image_path = None;
     }
 
     pub fn assign_file(&mut self, path: PathBuf) {
@@ -372,6 +391,7 @@ impl PadConfig {
         self.gain_l_db = 0.0;
         self.gain_r_db = 0.0;
         self.pitch_ratio = 1.0;
+        self.speed_ratio = 1.0;
         self.fade_in_ms = 0.0;
         self.fade_out_ms = 0.0;
     }
@@ -395,17 +415,27 @@ impl PadConfig {
         (end - self.start_ms).max(0.0)
     }
 
-    /// Actual playback duration in ms taking pitch_ratio into account.
+    /// Actual playback duration in ms taking `speed_ratio` into account (pitch does NOT alter speed).
     pub fn real_duration_ms(&self, clip_duration_ms: f64) -> f64 {
-        let ratio = self.pitch_ratio.clamp(0.25, 4.0) as f64;
+        let ratio = self.speed_ratio.clamp(0.25, 4.0) as f64;
         self.trimmed_duration_ms(clip_duration_ms) / ratio
     }
 
-    /// Sets pitch_ratio so the trimmed region plays in `target_duration_ms`.
-    pub fn set_pitch_by_duration(&mut self, target_duration_ms: f64, clip_duration_ms: f64) {
+    /// Sets speed_ratio so the trimmed region plays in `target_duration_ms` without changing pitch.
+    pub fn set_speed_by_duration(&mut self, target_duration_ms: f64, clip_duration_ms: f64) {
         let trimmed = self.trimmed_duration_ms(clip_duration_ms);
         if trimmed > 1.0 && target_duration_ms > 1.0 {
-            self.pitch_ratio = (trimmed / target_duration_ms).clamp(0.25, 4.0) as f32;
+            self.speed_ratio = (trimmed / target_duration_ms).clamp(0.25, 4.0) as f32;
+        }
+    }
+
+    pub fn effective_font_size(&self) -> f32 {
+        if self.font_size >= 10.0 {
+            self.font_size.clamp(10.0, 42.0)
+        } else if self.big_display {
+            24.0
+        } else {
+            18.0
         }
     }
 
@@ -511,9 +541,13 @@ mod tests {
         let mut pad = PadConfig::empty("test", 0);
         pad.start_ms = 1000.0;
         pad.end_ms = Some(11000.0); // 10s trimmed
-        pad.set_pitch_by_duration(5000.0, 20000.0);
-        assert!((pad.pitch_ratio - 2.0).abs() < 1e-4);
+        pad.set_speed_by_duration(5000.0, 20000.0);
+        assert!((pad.speed_ratio - 2.0).abs() < 1e-4);
         assert!((pad.real_duration_ms(20000.0) - 5000.0).abs() < 1e-2);
+        // Pitch shift alone keeps duration intact
+        pad.speed_ratio = 1.0;
+        pad.set_semitones(5.0);
+        assert!((pad.real_duration_ms(20000.0) - 10000.0).abs() < 1e-2);
     }
 
     #[test]

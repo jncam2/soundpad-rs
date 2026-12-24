@@ -2,6 +2,7 @@ use crate::audio::mixer::BusId;
 use crate::control::hotkeys::AVAILABLE_HOTKEY_KEYS;
 use crate::model::pad::HotkeyBinding;
 use crate::ui::app::SoundPadApp;
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use egui::{Color32, RichText, Vec2};
 
@@ -36,7 +37,7 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
             .show(vp_ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                 // 1. Multi-Output Audio Devices
-                ui.heading(RichText::new("🔊 Salidas de Audio Simultáneas (WASAPI)").size(15.0).color(theme::ACCENT_CYAN));
+                ui.label(icons::bold_text("SALIDAS DE AUDIO SIMULTÁNEAS (WASAPI)", 15.0).color(theme::ACCENT_CYAN));
                 ui.label(
                     RichText::new("Puedes enviar la Salida Principal (Aire) y el Monitoreo (Audífonos/Cue) a dos tarjetas o cables virtuales (Voicemeeter / VB-Cable) distintos al mismo tiempo.")
                         .size(11.5)
@@ -81,23 +82,33 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("✓ Aplicar Audio").strong())
-                                .fill(theme::ACCENT_EMERALD),
-                        )
-                        .clicked()
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Check,
+                        "Aplicar Audio",
+                        theme::ACCENT_EMERALD,
+                        Color32::WHITE,
+                    )
+                    .clicked()
                     {
                         apply_audio = true;
                     }
-                    if ui.button("🔄 Refrescar Dispositivos").clicked() {
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Refresh,
+                        "Refrescar Dispositivos",
+                        theme::BG_CARD,
+                        Color32::WHITE,
+                    )
+                    .clicked()
+                    {
                         app.audio.refresh_devices();
                         app.midi.refresh_ports();
                     }
                 });
 
                 if let Some(err) = &app.audio.last_error {
-                    ui.label(RichText::new(format!("⚠ {}", err)).color(theme::ACCENT_RED));
+                    ui.label(RichText::new(format!("Error: {}", err)).color(theme::ACCENT_RED));
                 }
 
                 // Active Bus status summary
@@ -119,7 +130,7 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 ui.separator();
 
                 // 2. Audio Input & Quick Clip Recording
-                ui.heading(RichText::new("🎙 Entrada de Audio y Grabación Rápida a Pad").size(15.0).color(theme::ACCENT_AMBER));
+                ui.label(icons::bold_text("ENTRADA DE AUDIO Y GRABACIÓN RÁPIDA A PAD", 15.0).color(theme::ACCENT_AMBER));
                 let inputs = app.audio.available_inputs.clone();
                 device_combo(
                     ui,
@@ -154,20 +165,22 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                     let is_rec = app.audio.recorder.is_recording();
                     let has_input = app.audio.recorder.device_name.is_some();
                     ui.add_enabled_ui(has_input, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(if is_rec {
-                                    "⏹ Detener y Guardar en Pad"
-                                } else {
-                                    "⏺ Grabar Clip WAV"
-                                })
-                                .fill(if is_rec {
-                                    theme::ACCENT_RED
-                                } else {
-                                    theme::BG_ELEVATED
-                                }),
-                            )
-                            .clicked()
+                        if icons::icon_label_btn(
+                            ui,
+                            if is_rec { Icon::Stop } else { Icon::Record },
+                            if is_rec {
+                                "Detener y Guardar en Pad"
+                            } else {
+                                "Grabar Clip WAV"
+                            },
+                            if is_rec {
+                                theme::ACCENT_RED
+                            } else {
+                                theme::BG_ELEVATED
+                            },
+                            Color32::WHITE,
+                        )
+                        .clicked()
                         {
                             toggle_record = true;
                         }
@@ -178,7 +191,7 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 ui.separator();
 
                 // 3. MIDI Controller
-                ui.heading(RichText::new("🎹 Controlador MIDI").size(15.0).color(theme::ACCENT_VIOLET));
+                ui.label(icons::bold_text("CONTROLADOR MIDI", 15.0).color(theme::ACCENT_VIOLET));
                 let midi_ports = app.midi.available_ports.clone();
                 ui.horizontal(|ui| {
                     ui.label("Puerto de Entrada MIDI:");
@@ -214,19 +227,19 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 });
                 if let Some(p) = &app.midi.connected_port {
                     ui.label(
-                        RichText::new(format!("● Conectado a '{}'. Usa 'MIDI Learn' en el editor de cualquier pad.", p))
+                        RichText::new(format!("Conectado a '{}'. Usa 'MIDI Learn' en el editor de cualquier pad.", p))
                             .size(11.5)
                             .color(theme::ACCENT_EMERALD),
                     );
                 } else if let Some(err) = &app.midi.last_error {
-                    ui.label(RichText::new(format!("⚠ {}", err)).color(theme::ACCENT_RED));
+                    ui.label(RichText::new(format!("Error: {}", err)).color(theme::ACCENT_RED));
                 }
 
                 ui.add_space(10.0);
                 ui.separator();
 
                 // 4. Global Hotkeys & Stop All Fade
-                ui.heading(RichText::new("⌨ Atajos Globales y Stop All").size(15.0).color(theme::ACCENT_BLUE));
+                ui.label(icons::bold_text("ATAJOS GLOBALES Y GRILLA", 15.0).color(theme::ACCENT_BLUE));
                 if ui
                     .checkbox(
                         &mut app.config.global_hotkeys_enabled,

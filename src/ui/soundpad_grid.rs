@@ -2,11 +2,12 @@ use crate::audio::decoder::ClipState;
 use crate::model::pad::{format_time_short, LoopMode, PlaybackMode};
 use crate::model::project::Project;
 use crate::ui::app::{EditTool, MainView, SoundPadApp};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use egui::{Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
 
 pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
-    // 1. Pad Toolbar (Edit Mode, Copy, Move, Delete, Pages A..D+, Switch to Playlists)
+    // 1. Pad Toolbar (Edit Mode, Copy, Move, Delete, Scrollable Editable Pages, Switch to Playlists)
     egui::Frame::NONE
         .fill(theme::BG_PANEL)
         .corner_radius(CornerRadius::same(8))
@@ -17,16 +18,22 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                 // Edit tools (disabled in Live Lock)
                 ui.add_enabled_ui(!app.live_lock, |ui| {
                     let edit_active = matches!(app.edit_tool, EditTool::Edit);
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("✏ Edit Mode").size(12.0).strong())
-                                .fill(if edit_active {
-                                    theme::ACCENT_AMBER
-                                } else {
-                                    theme::BG_CARD
-                                }),
-                        )
-                        .clicked()
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Edit,
+                        "Edit",
+                        if edit_active {
+                            theme::ACCENT_AMBER
+                        } else {
+                            theme::BG_CARD
+                        },
+                        if edit_active {
+                            Color32::BLACK
+                        } else {
+                            Color32::WHITE
+                        },
+                    )
+                    .clicked()
                     {
                         app.edit_tool = if edit_active {
                             EditTool::None
@@ -36,16 +43,18 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                     }
 
                     let copy_active = matches!(app.edit_tool, EditTool::Copy(_));
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("📋 Copy").size(12.0))
-                                .fill(if copy_active {
-                                    theme::ACCENT_BLUE
-                                } else {
-                                    theme::BG_CARD
-                                }),
-                        )
-                        .clicked()
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Copy,
+                        "Copy",
+                        if copy_active {
+                            theme::ACCENT_BLUE
+                        } else {
+                            theme::BG_CARD
+                        },
+                        Color32::WHITE,
+                    )
+                    .clicked()
                     {
                         app.edit_tool = if copy_active {
                             EditTool::None
@@ -55,16 +64,22 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                     }
 
                     let move_active = matches!(app.edit_tool, EditTool::Move(_));
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("↔ Move").size(12.0))
-                                .fill(if move_active {
-                                    theme::ACCENT_CYAN
-                                } else {
-                                    theme::BG_CARD
-                                }),
-                        )
-                        .clicked()
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Move,
+                        "Move",
+                        if move_active {
+                            theme::ACCENT_CYAN
+                        } else {
+                            theme::BG_CARD
+                        },
+                        if move_active {
+                            Color32::BLACK
+                        } else {
+                            Color32::WHITE
+                        },
+                    )
+                    .clicked()
                     {
                         app.edit_tool = if move_active {
                             EditTool::None
@@ -74,16 +89,18 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                     }
 
                     let del_active = matches!(app.edit_tool, EditTool::Delete);
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("🗑 Delete").size(12.0))
-                                .fill(if del_active {
-                                    theme::ACCENT_RED
-                                } else {
-                                    theme::BG_CARD
-                                }),
-                        )
-                        .clicked()
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Trash,
+                        "Delete",
+                        if del_active {
+                            theme::ACCENT_RED
+                        } else {
+                            theme::BG_CARD
+                        },
+                        Color32::WHITE,
+                    )
+                    .clicked()
                     {
                         app.edit_tool = if del_active {
                             EditTool::None
@@ -95,15 +112,17 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
 
                 ui.separator();
 
-                // Page selector tabs with horizontal ScrollArea + Edit/Add Page controls
+                // Page selector tabs with horizontal ScrollArea + Add/Edit Page buttons
                 let page_count = app.project.pages.len();
                 let mut page_action: Option<PageBarAction> = None;
 
-                let scroll_max_w = (ui.available_width() - 210.0).max(160.0);
+                let scroll_max_w = (ui.available_width() - 210.0).max(140.0);
                 egui::ScrollArea::horizontal()
                     .id_salt("pages_tab_scroll")
                     .max_width(scroll_max_w)
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             for idx in 0..page_count {
@@ -111,14 +130,11 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                                 let label = app.project.pages[idx].name.clone();
                                 let resp = ui.add(
                                     egui::Button::new(
-                                        RichText::new(label)
-                                            .size(12.0)
-                                            .strong()
-                                            .color(if active {
-                                                Color32::WHITE
-                                            } else {
-                                                theme::TEXT_SECONDARY
-                                            }),
+                                        icons::bold_text(label, 12.5).color(if active {
+                                            Color32::WHITE
+                                        } else {
+                                            theme::TEXT_SECONDARY
+                                        }),
                                     )
                                     .fill(if active {
                                         theme::ACCENT_BLUE
@@ -134,20 +150,20 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                                 }
                                 if !app.live_lock {
                                     resp.context_menu(|ui| {
-                                        if ui.button("✏ Renombrar página...").clicked() {
+                                        if ui.button("Renombrar página...").clicked() {
                                             page_action = Some(PageBarAction::Rename(idx));
                                             ui.close_menu();
                                         }
-                                        if ui.button("📋 Duplicar página").clicked() {
+                                        if ui.button("Duplicar página").clicked() {
                                             page_action = Some(PageBarAction::Duplicate(idx));
                                             ui.close_menu();
                                         }
-                                        if idx > 0 && ui.button("⬅ Mover a la izquierda").clicked() {
+                                        if idx > 0 && ui.button("Mover a la izquierda").clicked() {
                                             page_action = Some(PageBarAction::MoveLeft(idx));
                                             ui.close_menu();
                                         }
                                         if idx + 1 < page_count
-                                            && ui.button("➡ Mover a la derecha").clicked()
+                                            && ui.button("Mover a la derecha").clicked()
                                         {
                                             page_action = Some(PageBarAction::MoveRight(idx));
                                             ui.close_menu();
@@ -156,7 +172,7 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                                             ui.separator();
                                             if ui
                                                 .button(
-                                                    RichText::new("🗑 Eliminar página")
+                                                    RichText::new("Eliminar página")
                                                         .color(theme::ACCENT_RED),
                                                 )
                                                 .clicked()
@@ -172,19 +188,29 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                     });
 
                 if !app.live_lock {
-                    if ui
-                        .small_button("＋")
-                        .on_hover_text("Agregar nueva página de pads")
-                        .clicked()
+                    if icons::icon_btn(
+                        ui,
+                        Icon::Plus,
+                        Vec2::splat(24.0),
+                        theme::BG_CARD,
+                        theme::TEXT_PRIMARY,
+                        "Agregar nueva página de pads",
+                    )
+                    .clicked()
                     {
                         app.project.add_page();
                         app.current_page = app.project.pages.len() - 1;
                         app.project_dirty = true;
                     }
-                    if ui
-                        .small_button("✏")
-                        .on_hover_text("Renombrar o administrar la página actual (también doble clic o clic derecho en la pestaña)")
-                        .clicked()
+                    if icons::icon_btn(
+                        ui,
+                        Icon::Edit,
+                        Vec2::splat(24.0),
+                        theme::BG_CARD,
+                        theme::TEXT_PRIMARY,
+                        "Renombrar o administrar la página actual (o doble clic en la pestaña)",
+                    )
+                    .clicked()
                     {
                         page_action = Some(PageBarAction::Rename(app.current_page));
                     }
@@ -224,84 +250,68 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                     }
                 }
 
-                // Right side: mode indicator + switch to Playlists view
+                // Right side: switch to Playlists view
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("🎵 Vista Playlists").size(12.5).strong(),
-                            )
-                            .fill(theme::ACCENT_VIOLET),
-                        )
-                        .clicked()
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Playlist,
+                        "Playlists",
+                        theme::ACCENT_VIOLET,
+                        Color32::WHITE,
+                    )
+                    .clicked()
                     {
                         app.main_view = MainView::Playlists;
                     }
 
-                    match app.edit_tool {
-                        EditTool::Copy(None) => {
-                            ui.label(
-                                RichText::new("Selecciona pad origen para copiar")
-                                    .size(11.5)
-                                    .color(theme::ACCENT_BLUE),
-                            );
-                        }
-                        EditTool::Copy(Some(_)) => {
-                            ui.label(
-                                RichText::new("Ahora clic en el pad destino")
-                                    .size(11.5)
-                                    .color(theme::ACCENT_EMERALD),
-                            );
-                        }
-                        EditTool::Move(None) => {
-                            ui.label(
-                                RichText::new("Selecciona pad origen para mover")
-                                    .size(11.5)
-                                    .color(theme::ACCENT_CYAN),
-                            );
-                        }
-                        EditTool::Move(Some(_)) => {
-                            ui.label(
-                                RichText::new("Ahora clic en el pad destino")
-                                    .size(11.5)
-                                    .color(theme::ACCENT_EMERALD),
-                            );
-                        }
-                        EditTool::Delete => {
-                            ui.label(
-                                RichText::new("Clic en un pad para vaciarlo")
-                                    .size(11.5)
-                                    .color(theme::ACCENT_RED),
-                            );
-                        }
-                        EditTool::Edit => {
-                            ui.label(
-                                RichText::new("Clic en un pad para editar onda y propiedades")
-                                    .size(11.5)
-                                    .color(theme::ACCENT_AMBER),
-                            );
-                        }
-                        EditTool::None => {}
+                    let hint = match app.edit_tool {
+                        EditTool::Copy(None) => Some(("Origen para copiar", theme::ACCENT_BLUE)),
+                        EditTool::Copy(Some(_)) => Some(("Clic en destino", theme::ACCENT_EMERALD)),
+                        EditTool::Move(None) => Some(("Origen para mover", theme::ACCENT_CYAN)),
+                        EditTool::Move(Some(_)) => Some(("Clic en destino", theme::ACCENT_EMERALD)),
+                        EditTool::Delete => Some(("Clic para vaciar", theme::ACCENT_RED)),
+                        EditTool::Edit => Some(("Clic para editar", theme::ACCENT_AMBER)),
+                        EditTool::None => None,
+                    };
+                    if let Some((txt, col)) = hint {
+                        ui.label(RichText::new(txt).size(11.5).color(col));
                     }
                 });
             });
         });
 
-    ui.add_space(8.0);
+    ui.add_space(7.0);
 
-    // 2. Responsive Pad Grid (strictly bounded inside available_size so bottom row never overflows!)
+    // 2. Responsive Pad Grid (strictly bounded inside available_size!)
     let cols = app.project.grid_cols.max(1);
     let rows = app.project.grid_rows.max(1);
     let page_idx = app.current_page.min(app.project.pages.len().saturating_sub(1));
 
     let avail = ui.available_size();
-    let spacing = 7.0_f32;
-    let pad_w = ((avail.x - spacing * (cols as f32 - 1.0) - 2.0) / cols as f32)
+    let spacing = 8.0_f32;
+    let pad_w = ((avail.x - spacing * (cols as f32 - 1.0) - 4.0) / cols as f32)
         .floor()
         .max(96.0);
-    let pad_h = ((avail.y - spacing * (rows as f32 - 1.0) - 2.0) / rows as f32)
+    let pad_h = ((avail.y - spacing * (rows as f32 - 1.0) - 4.0) / rows as f32)
         .floor()
         .max(58.0);
+
+    // Preload any pad reference images for the current page
+    let img_paths: Vec<std::path::PathBuf> = app.project.pages[page_idx]
+        .pads
+        .iter()
+        .filter_map(|p| {
+            p.image_path
+                .as_ref()
+                .map(|ip| Project::resolve_path(app.project_path.as_deref(), ip))
+        })
+        .collect();
+    for ip in img_paths {
+        app.ensure_pad_texture(ui.ctx(), &ip);
+    }
+
+    let time_secs = ui.ctx().input(|i| i.time);
+    let pulse = ((time_secs * 3.4).sin() * 0.5 + 0.5) as f32;
 
     let mut actions: Vec<PadUiAction> = Vec::new();
 
@@ -316,7 +326,7 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                         continue;
                     }
                     if let Some(act) =
-                        draw_single_pad(app, ui, page_idx, slot, Vec2::new(pad_w, pad_h))
+                        draw_single_pad(app, ui, page_idx, slot, Vec2::new(pad_w, pad_h), pulse)
                     {
                         actions.push(act);
                     }
@@ -325,7 +335,6 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
         }
     });
 
-    // Apply collected pad actions cleanly
     for act in actions {
         match act {
             PadUiAction::Press(p, s) => app.handle_pad_click(p, s),
@@ -333,12 +342,18 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
             PadUiAction::OpenEditor(p, s) => app.open_pad_editor(p, s),
             PadUiAction::OpenProperties(p, s) => app.open_pad_properties(p, s),
             PadUiAction::ToggleArmed(p, s) => {
-                if let Some(pad) = app.project.pages.get_mut(p).and_then(|pg| pg.pads.get_mut(s)) {
+                if let Some(pad) = app
+                    .project
+                    .pages
+                    .get_mut(p)
+                    .and_then(|pg| pg.pads.get_mut(s))
+                {
                     pad.armed = !pad.armed;
                     app.project_dirty = true;
                 }
             }
             PadUiAction::PickAudioFile(p, s) => app.pick_audio_for_pad(p, s),
+            PadUiAction::PickImageFile(p, s) => app.pick_image_for_pad(p, s),
             PadUiAction::DropFile(p, s, path) => app.assign_file_to_pad(p, s, path),
             PadUiAction::PreviewCue(p, s) => app.preview_pad_in_monitor(p, s),
             PadUiAction::Clear(p, s) => app.clear_pad(p, s),
@@ -361,6 +376,7 @@ enum PadUiAction {
     OpenProperties(usize, usize),
     ToggleArmed(usize, usize),
     PickAudioFile(usize, usize),
+    PickImageFile(usize, usize),
     DropFile(usize, usize, std::path::PathBuf),
     PreviewCue(usize, usize),
     Clear(usize, usize),
@@ -372,6 +388,7 @@ fn draw_single_pad(
     page_idx: usize,
     slot: usize,
     size: Vec2,
+    pulse: f32,
 ) -> Option<PadUiAction> {
     let pad = &app.project.pages[page_idx].pads[slot];
     let voice_key = SoundPadApp::pad_voice_key(page_idx, slot);
@@ -391,6 +408,8 @@ fn draw_single_pad(
     };
 
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    // Expand clip slightly only for the soft blurred pulse glow halo!
+    let halo_painter = ui.painter_at(rect.expand(8.0));
     let painter = ui.painter_at(rect);
 
     let is_selected_source = matches!(
@@ -400,82 +419,102 @@ fn draw_single_pad(
     let is_drag_hover = app.dragged_file.is_some() && resp.hovered();
 
     let accent = theme::rgb(pad.color);
-    let bg_color = if pad.is_empty() {
-        if is_drag_hover {
-            theme::ACCENT_BLUE.linear_multiply(0.25)
+    let radius = 10u8;
+
+    // 1. Background gradient (rich studio depth, zero protruding top bar!)
+    if pad.is_empty() {
+        let (top_c, bot_c) = if is_drag_hover {
+            (theme::rgba([59, 130, 246], 75), theme::rgba([6, 182, 212], 35))
         } else if resp.hovered() {
-            theme::BG_CARD
+            (Color32::from_rgb(33, 40, 56), Color32::from_rgb(24, 29, 41))
         } else {
-            theme::BG_CARD_EMPTY
+            (Color32::from_rgb(25, 30, 42), Color32::from_rgb(18, 21, 30))
+        };
+        theme::paint_rounded_gradient(&painter, rect, radius, top_c, bot_c);
+    } else {
+        let top_mix = if is_playing {
+            theme::lerp_color(Color32::from_rgb(34, 42, 58), accent, 0.42 + 0.16 * pulse)
+        } else if is_paused {
+            theme::lerp_color(Color32::from_rgb(30, 36, 50), accent, 0.25)
+        } else if resp.hovered() {
+            theme::lerp_color(Color32::from_rgb(40, 49, 68), accent, 0.28)
+        } else {
+            theme::lerp_color(Color32::from_rgb(32, 39, 54), accent, 0.22)
+        };
+        let bot_mix = if is_playing {
+            theme::lerp_color(Color32::from_rgb(16, 20, 29), accent, 0.22 + 0.10 * pulse)
+        } else {
+            Color32::from_rgb(19, 23, 33)
+        };
+        theme::paint_rounded_gradient(&painter, rect, radius, top_mix, bot_mix);
+
+        // Optional reference image inside the card with dark readability scrim
+        if let Some(img_raw) = &pad.image_path {
+            let img_resolved = Project::resolve_path(app.project_path.as_deref(), img_raw);
+            if let Some(tex) = app.pad_textures.get(&img_resolved) {
+                let img_rect = rect.shrink(2.0);
+                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                painter.image(tex.id(), img_rect, uv, Color32::from_white_alpha(115));
+                // Subtle dark overlay so centered text stays high-contrast
+                painter.rect_filled(
+                    img_rect,
+                    CornerRadius::same(radius.saturating_sub(2)),
+                    Color32::from_black_alpha(120),
+                );
+            }
         }
-    } else if is_playing {
-        theme::rgba(pad.color, 55)
-    } else if is_paused {
-        theme::rgba(pad.color, 35)
-    } else if resp.hovered() {
-        theme::BG_ELEVATED
-    } else {
-        theme::BG_CARD
-    };
 
-    let border_color = if is_drag_hover {
-        theme::ACCENT_CYAN
-    } else if is_selected_source {
-        theme::ACCENT_AMBER
-    } else if is_playing {
-        accent
-    } else if !pad.is_empty() && resp.hovered() {
-        accent.linear_multiply(0.8)
-    } else {
-        theme::BORDER_SUBTLE
-    };
-    let border_w = if is_playing || is_drag_hover || is_selected_source {
-        2.0
-    } else {
-        1.0_f32
-    };
-
-    painter.rect_filled(rect, CornerRadius::same(8), bg_color);
-
-    // Top color accent bar for loaded pads
-    if !pad.is_empty() {
-        let strip = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.min.y + 4.0));
-        painter.rect_filled(strip, CornerRadius::same(2), accent);
+        // Clean recessed inner accent pill (strictly inside bounds, NEVER protrudes!)
+        let accent_bar = Rect::from_min_max(
+            Pos2::new(rect.left() + 10.0, rect.top() + 5.0),
+            Pos2::new(rect.right() - 10.0, rect.top() + 8.0),
+        );
+        painter.rect_filled(accent_bar, CornerRadius::same(2), accent);
     }
 
-    // Live progress overlay bar along bottom when playing/paused
+    // 2. Soft blurred breathing glow around active playing pad!
+    if is_playing {
+        theme::paint_soft_pulse_glow(&halo_painter, rect, radius, pad.color, pulse);
+    }
+
+    // 3. Live progress bar along bottom edge (inset cleanly)
     if let Some(tel) = telemetry {
         let span = (tel.end_ms - tel.start_ms).max(1.0);
         let frac = ((tel.position_ms - tel.start_ms) / span).clamp(0.0, 1.0) as f32;
-        let prog_rect = Rect::from_min_max(
-            Pos2::new(rect.left() + 2.0, rect.bottom() - 6.0),
-            Pos2::new(rect.left() + 2.0 + (rect.width() - 4.0) * frac, rect.bottom() - 2.0),
+        let track_r = Rect::from_min_max(
+            Pos2::new(rect.left() + 8.0, rect.bottom() - 6.0),
+            Pos2::new(rect.right() - 8.0, rect.bottom() - 3.0),
         );
-        painter.rect_filled(prog_rect, CornerRadius::same(2), accent);
+        painter.rect_filled(track_r, CornerRadius::same(2), Color32::from_black_alpha(120));
+        let prog_r = Rect::from_min_max(
+            track_r.min,
+            Pos2::new(track_r.left() + track_r.width() * frac, track_r.bottom()),
+        );
+        painter.rect_filled(prog_r, CornerRadius::same(2), accent);
     }
 
-    // Vertical VU Meter on right side if enabled & pad loaded
+    // 4. Vertical VU Meter on right side if enabled & pad loaded
     let meter_w = if !pad.is_empty() && app.config.show_meter_caption {
-        16.0
+        15.0
     } else {
         0.0
     };
     if meter_w > 0.0 {
         let vu_rect = Rect::from_min_max(
-            Pos2::new(rect.right() - meter_w - 6.0, rect.top() + 10.0),
-            Pos2::new(rect.right() - 6.0, rect.bottom() - 10.0),
+            Pos2::new(rect.right() - meter_w - 6.0, rect.top() + 13.0),
+            Pos2::new(rect.right() - 6.0, rect.bottom() - 11.0),
         );
         let (pl, pr) = telemetry.map(|t| (t.peak_l, t.peak_r)).unwrap_or((0.0, 0.0));
         theme::draw_vu_vertical(&painter, vu_rect, pl, pr);
     }
 
-    // Inner content area
+    // 5. Inner content area
     let content_rect = Rect::from_min_max(
-        Pos2::new(rect.left() + 10.0, rect.top() + 10.0),
-        Pos2::new(rect.right() - meter_w - 12.0, rect.bottom() - 10.0),
+        Pos2::new(rect.left() + 10.0, rect.top() + 11.0),
+        Pos2::new(rect.right() - meter_w - 10.0, rect.bottom() - 10.0),
     );
 
-    // Top row: Pad index + Hotkey/MIDI + Routing
+    // Top row: Pad index + compact tags
     painter.text(
         content_rect.left_top(),
         egui::Align2::LEFT_TOP,
@@ -493,13 +532,13 @@ fn draw_single_pad(
             right_tags.push("SAFE".to_string());
         }
         if pad.timeline_play {
-            right_tags.push("▶TL".to_string());
+            right_tags.push("TL PLAY".to_string());
         }
         if pad.timeline_stop {
-            right_tags.push("■TL".to_string());
+            right_tags.push("TL STOP".to_string());
         }
         if pad.midi_need_armed {
-            right_tags.push(if pad.armed { "●ARM".to_string() } else { "○ARM".to_string() });
+            right_tags.push(if pad.armed { "ARMED" } else { "DISARM" }.to_string());
         }
         if let Some(hk) = &pad.hotkey {
             right_tags.push(hk.display());
@@ -523,33 +562,52 @@ fn draw_single_pad(
             },
         );
 
-        // Title & subtitle (BIG DISPLAY uses larger bold font!)
+        // CENTERED LARGE BOLD TITLE (editable font size!) + optional centered subtitle
         let title = pad.display_title();
-        let title_font_size = if pad.big_display { 19.0 } else { 14.0 };
-        let title_galley = painter.layout(
-            title,
-            egui::FontId::proportional(title_font_size),
-            Color32::WHITE,
-            content_rect.width(),
+        let font_sz = pad.effective_font_size();
+        let title_font = egui::FontId::new(font_sz, egui::FontFamily::Name("bold".into()));
+        let wrap_w = (content_rect.width() - 6.0).max(40.0);
+        let title_galley = painter.layout(title, title_font, Color32::WHITE, wrap_w);
+
+        let sub_galley = if !pad.sub_name.is_empty() {
+            Some(painter.layout(
+                pad.sub_name.clone(),
+                egui::FontId::proportional((font_sz * 0.62).clamp(11.0, 15.0)),
+                theme::TEXT_SECONDARY,
+                wrap_w,
+            ))
+        } else {
+            None
+        };
+
+        let total_text_h = title_galley.size().y
+            + sub_galley
+                .as_ref()
+                .map(|g| g.size().y + 2.0)
+                .unwrap_or(0.0);
+        let center_y = content_rect.center().y - total_text_h * 0.5;
+
+        // Paint centered with subtle dark drop-shadow for crisp readability
+        let title_pos = Pos2::new(
+            content_rect.center().x - title_galley.size().x * 0.5,
+            center_y,
         );
         painter.galley(
-            Pos2::new(content_rect.left(), content_rect.top() + 18.0),
-            title_galley,
-            Color32::WHITE,
+            title_pos + Vec2::new(1.0, 1.5),
+            title_galley.clone(),
+            Color32::from_black_alpha(150),
         );
+        painter.galley(title_pos, title_galley.clone(), Color32::WHITE);
 
-        if !pad.sub_name.is_empty() {
-            let sub_y = if pad.big_display { 44.0 } else { 38.0 };
-            painter.text(
-                Pos2::new(content_rect.left(), content_rect.top() + sub_y),
-                egui::Align2::LEFT_TOP,
-                &pad.sub_name,
-                egui::FontId::proportional(11.0),
-                theme::TEXT_SECONDARY,
+        if let Some(sg) = sub_galley {
+            let sub_pos = Pos2::new(
+                content_rect.center().x - sg.size().x * 0.5,
+                center_y + title_galley.size().y + 2.0,
             );
+            painter.galley(sub_pos, sg, theme::TEXT_SECONDARY);
         }
 
-        // Bottom info row: Playback mode + Loop + Remaining / Total Time
+        // Bottom info row: Playback mode + Loop + Time
         let mut mode_str = pad.playback_mode.short_label().to_string();
         if pad.loop_mode != LoopMode::Off {
             mode_str.push_str(&format!(" · {}", pad.loop_mode.label()));
@@ -569,16 +627,16 @@ fn draw_single_pad(
         if app.config.show_time_caption {
             let time_text = if let Some(tel) = telemetry {
                 if tel.paused {
-                    format!("⏸ -{}", format_time_short(tel.real_remaining_ms))
+                    format!("PAUSA -{}", format_time_short(tel.real_remaining_ms))
                 } else {
-                    format!("▶ -{}", format_time_short(tel.real_remaining_ms))
+                    format!("-{}", format_time_short(tel.real_remaining_ms))
                 }
             } else if let Some(dur) = clip_duration_ms {
                 format_time_short(pad.real_duration_ms(dur))
             } else if matches!(clip_state, Some(ClipState::Loading)) {
                 "Cargando...".to_string()
             } else if let Some(ClipState::Error(err)) = clip_state {
-                format!("Error: {}", err.chars().take(18).collect::<String>())
+                format!("Error: {}", err.chars().take(16).collect::<String>())
             } else {
                 "--:--".to_string()
             };
@@ -598,9 +656,8 @@ fn draw_single_pad(
             );
         }
     } else {
-        // Empty pad prompt
         let msg = if is_drag_hover {
-            "⬇ Soltar audio aquí"
+            "Soltar audio aquí"
         } else {
             "Arrastra audio o clic\npara cargar"
         };
@@ -608,7 +665,7 @@ fn draw_single_pad(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             msg,
-            egui::FontId::proportional(11.5),
+            egui::FontId::proportional(12.5),
             if is_drag_hover {
                 theme::ACCENT_CYAN
             } else {
@@ -617,12 +674,33 @@ fn draw_single_pad(
         );
     }
 
+    // Crisp outer border
+    let border_color = if is_drag_hover {
+        theme::ACCENT_CYAN
+    } else if is_selected_source {
+        theme::ACCENT_AMBER
+    } else if is_playing {
+        theme::lerp_color(accent, Color32::WHITE, 0.35 * pulse)
+    } else if !pad.is_empty() && resp.hovered() {
+        accent.linear_multiply(0.85)
+    } else {
+        theme::BORDER_SUBTLE
+    };
+    let border_w = if is_playing || is_drag_hover || is_selected_source {
+        2.0_f32
+    } else {
+        1.0_f32
+    };
     painter.rect_stroke(
         rect,
-        CornerRadius::same(8),
+        CornerRadius::same(radius),
         Stroke::new(border_w, border_color),
         StrokeKind::Inside,
     );
+
+    if resp.hovered() && app.dragged_file.is_none() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 
     // Handle drag & drop from Sidebar
     if let Some(drag_path) = &app.dragged_file {
@@ -631,7 +709,7 @@ fn draw_single_pad(
         }
     }
 
-    // Handle mouse interaction (including Hold mode!)
+    // Handle mouse interaction (including Hold mode)
     if pad.playback_mode == PlaybackMode::Hold
         && matches!(app.edit_tool, EditTool::None)
         && !pad.is_empty()
@@ -651,39 +729,43 @@ fn draw_single_pad(
     if !app.live_lock {
         resp.context_menu(|ui| {
             if !pad.is_empty() {
-                if ui.button("🎛 Editar Onda (Waveform)").clicked() {
+                if ui.button("Editar Onda (Waveform)").clicked() {
                     ctx_action = Some(PadUiAction::OpenEditor(page_idx, slot));
                     ui.close_menu();
                 }
-                if ui.button("⚙ Sound Properties (Salida, Solo, MIDI...)").clicked() {
+                if ui.button("Sound Properties (Salida, Texto, Imagen, Solo...)").clicked() {
                     ctx_action = Some(PadUiAction::OpenProperties(page_idx, slot));
+                    ui.close_menu();
+                }
+                if ui.button("Asignar Imagen de Referencia...").clicked() {
+                    ctx_action = Some(PadUiAction::PickImageFile(page_idx, slot));
                     ui.close_menu();
                 }
                 if pad.midi_need_armed {
                     let lbl = if pad.armed {
-                        "🎯 Desarmar MIDI"
+                        "Desarmar MIDI"
                     } else {
-                        "🎯 Armar para MIDI"
+                        "Armar para MIDI"
                     };
                     if ui.button(lbl).clicked() {
                         ctx_action = Some(PadUiAction::ToggleArmed(page_idx, slot));
                         ui.close_menu();
                     }
                 }
-                if ui.button("🎧 Pre-escuchar en Monitor (Cue)").clicked() {
+                if ui.button("Pre-escuchar en Monitor (Cue)").clicked() {
                     ctx_action = Some(PadUiAction::PreviewCue(page_idx, slot));
                     ui.close_menu();
                 }
                 ui.separator();
             }
-            if ui.button("📂 Cargar / Cambiar Archivo de Audio...").clicked() {
+            if ui.button("Cargar / Cambiar Archivo de Audio...").clicked() {
                 ctx_action = Some(PadUiAction::PickAudioFile(page_idx, slot));
                 ui.close_menu();
             }
             if !pad.is_empty() {
                 ui.separator();
                 if ui
-                    .button(RichText::new("🗑 Vaciar Pad").color(theme::ACCENT_RED))
+                    .button(RichText::new("Vaciar Pad").color(theme::ACCENT_RED))
                     .clicked()
                 {
                     ctx_action = Some(PadUiAction::Clear(page_idx, slot));

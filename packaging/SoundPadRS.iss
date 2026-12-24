@@ -1,11 +1,11 @@
 ; Inno Setup Script (Opcional si deseas compilar con Inno Setup 6)
 [Setup]
 AppName=SoundPad RS
-AppVersion=0.0.4
+AppVersion=0.0.5
 DefaultDirName={autopf}\SoundPad RS
 DefaultGroupName=SoundPad RS
 OutputDir=..\dist
-OutputBaseFilename=SoundPadRS-v0.0.4-InnoSetup
+OutputBaseFilename=SoundPadRS-v0.0.5-InnoSetup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible

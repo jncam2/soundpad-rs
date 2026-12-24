@@ -1,4 +1,5 @@
 pub mod app;
+pub mod icons;
 pub mod pad_editor;
 pub mod playlists_view;
 pub mod settings_modal;

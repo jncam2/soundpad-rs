@@ -8,7 +8,8 @@ use std::process::Command;
 
 const APP_BYTES: &[u8] = include_bytes!("../../target/release/soundpad-rs.exe");
 const APP_ICON_RGBA: &[u8] = include_bytes!("../../assets/icon_64.rgba");
-const APP_VERSION: &str = "0.0.4";
+const ROBOTO_REG: &[u8] = include_bytes!("../../assets/fonts/RobotoCondensed-Regular.ttf");
+const APP_VERSION: &str = "0.0.5";
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 enum InstallStage {
@@ -28,6 +29,18 @@ struct InstallerApp {
 
 impl InstallerApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "roboto_condensed".to_owned(),
+            egui::FontData::from_static(ROBOTO_REG).into(),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "roboto_condensed".to_owned());
+        cc.egui_ctx.set_fonts(fonts);
+
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = Color32::from_rgb(15, 17, 23);
         visuals.window_fill = Color32::from_rgb(22, 26, 35);
@@ -172,8 +185,8 @@ impl eframe::App for InstallerApp {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.label(
-                            RichText::new(format!("🎛 Instalador de SoundPad RS v{}", APP_VERSION))
-                                .size(20.0)
+                            RichText::new(format!("Instalador de SoundPad RS v{}", APP_VERSION))
+                                .size(21.0)
                                 .strong()
                                 .color(Color32::WHITE),
                         );
@@ -254,7 +267,7 @@ impl eframe::App for InstallerApp {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("⬇ Instalar SoundPad RS")
+                                            RichText::new("Instalar SoundPad RS")
                                                 .size(14.0)
                                                 .strong()
                                                 .color(Color32::WHITE),
@@ -285,7 +298,7 @@ impl eframe::App for InstallerApp {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(
-                                    RichText::new("✓ ¡Instalación completada con éxito!")
+                                    RichText::new("Instalación completada con éxito")
                                         .size(16.0)
                                         .strong()
                                         .color(Color32::from_rgb(52, 211, 153)),
@@ -313,7 +326,7 @@ impl eframe::App for InstallerApp {
                                 }
                                 if ui
                                     .add(
-                                        egui::Button::new("🚀 Abrir SoundPad RS")
+                                        egui::Button::new("Abrir SoundPad RS")
                                             .min_size(Vec2::new(150.0, 36.0)),
                                     )
                                     .clicked()
@@ -333,7 +346,7 @@ impl eframe::App for InstallerApp {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(
-                                    RichText::new("⚠ Error durante la instalación")
+                                    RichText::new("Error durante la instalación")
                                         .size(15.0)
                                         .strong()
                                         .color(Color32::from_rgb(248, 113, 113)),

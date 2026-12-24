@@ -357,6 +357,7 @@ impl AudioEngine {
         clip: Arc<DecodedClip>,
         extra_gain_db: f32,
         override_routing: Option<OutputRouting>,
+        fade_in_override_ms: Option<f32>,
     ) -> bool {
         let is_active = self.active_voices.contains_key(voice_key);
         let is_stopping = self
@@ -432,7 +433,8 @@ impl AudioEngine {
                 gain_l_db: eff_l,
                 gain_r_db: eff_r,
                 pitch_ratio: pad.pitch_ratio,
-                fade_in_ms: pad.fade_in_ms,
+                speed_ratio: pad.speed_ratio,
+                fade_in_ms: fade_in_override_ms.unwrap_or(pad.fade_in_ms),
                 fade_out_ms: pad.fade_out_ms,
                 attack_ms: pad.attack_ms,
                 release_ms: pad.release_ms,
@@ -469,6 +471,7 @@ impl AudioEngine {
                     gain_l_db: eff_l,
                     gain_r_db: eff_r,
                     pitch_ratio: pad.pitch_ratio,
+                    speed_ratio: pad.speed_ratio,
                     fade_in_ms: pad.fade_in_ms,
                     fade_out_ms: pad.fade_out_ms,
                     attack_ms: pad.attack_ms,
@@ -492,7 +495,7 @@ impl AudioEngine {
         }
     }
 
-    pub fn stop_group(&self, group: VoiceGroup, fade_ms: f32) {
+    pub fn stop_group(&self, group: VoiceGroup, fade_ms: Option<f32>) {
         for tx in self.all_cmd_senders() {
             let _ = tx.send(MixerCommand::StopGroup { group, fade_ms });
         }
@@ -516,6 +519,7 @@ impl AudioEngine {
                 gain_l_db: eff_l,
                 gain_r_db: eff_r,
                 pitch_ratio: pad.pitch_ratio,
+                speed_ratio: pad.speed_ratio,
                 loop_mode: pad.loop_mode,
             });
         }
