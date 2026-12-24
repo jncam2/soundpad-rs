@@ -95,44 +95,133 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
 
                 ui.separator();
 
-                // Page selector tabs (Page A, B, C, D + Add Page)
+                // Page selector tabs with horizontal ScrollArea + Edit/Add Page controls
                 let page_count = app.project.pages.len();
-                for idx in 0..page_count {
-                    let active = app.current_page == idx;
-                    let label = app.project.pages[idx].name.clone();
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(label)
-                                    .size(12.0)
-                                    .strong()
-                                    .color(if active {
-                                        Color32::WHITE
-                                    } else {
-                                        theme::TEXT_SECONDARY
-                                    }),
-                            )
-                            .fill(if active {
-                                theme::ACCENT_BLUE
-                            } else {
-                                theme::BG_CARD
-                            }),
-                        )
-                        .clicked()
-                    {
-                        app.current_page = idx;
-                    }
-                }
+                let mut page_action: Option<PageBarAction> = None;
 
-                if !app.live_lock
-                    && ui
+                let scroll_max_w = (ui.available_width() - 210.0).max(160.0);
+                egui::ScrollArea::horizontal()
+                    .id_salt("pages_tab_scroll")
+                    .max_width(scroll_max_w)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for idx in 0..page_count {
+                                let active = app.current_page == idx;
+                                let label = app.project.pages[idx].name.clone();
+                                let resp = ui.add(
+                                    egui::Button::new(
+                                        RichText::new(label)
+                                            .size(12.0)
+                                            .strong()
+                                            .color(if active {
+                                                Color32::WHITE
+                                            } else {
+                                                theme::TEXT_SECONDARY
+                                            }),
+                                    )
+                                    .fill(if active {
+                                        theme::ACCENT_BLUE
+                                    } else {
+                                        theme::BG_CARD
+                                    }),
+                                );
+                                if resp.clicked() {
+                                    app.current_page = idx;
+                                }
+                                if !app.live_lock && resp.double_clicked() {
+                                    page_action = Some(PageBarAction::Rename(idx));
+                                }
+                                if !app.live_lock {
+                                    resp.context_menu(|ui| {
+                                        if ui.button("✏ Renombrar página...").clicked() {
+                                            page_action = Some(PageBarAction::Rename(idx));
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("📋 Duplicar página").clicked() {
+                                            page_action = Some(PageBarAction::Duplicate(idx));
+                                            ui.close_menu();
+                                        }
+                                        if idx > 0 && ui.button("⬅ Mover a la izquierda").clicked() {
+                                            page_action = Some(PageBarAction::MoveLeft(idx));
+                                            ui.close_menu();
+                                        }
+                                        if idx + 1 < page_count
+                                            && ui.button("➡ Mover a la derecha").clicked()
+                                        {
+                                            page_action = Some(PageBarAction::MoveRight(idx));
+                                            ui.close_menu();
+                                        }
+                                        if page_count > 1 {
+                                            ui.separator();
+                                            if ui
+                                                .button(
+                                                    RichText::new("🗑 Eliminar página")
+                                                        .color(theme::ACCENT_RED),
+                                                )
+                                                .clicked()
+                                            {
+                                                page_action = Some(PageBarAction::Delete(idx));
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    });
+
+                if !app.live_lock {
+                    if ui
                         .small_button("＋")
                         .on_hover_text("Agregar nueva página de pads")
                         .clicked()
-                {
-                    app.project.add_page();
-                    app.current_page = app.project.pages.len() - 1;
-                    app.project_dirty = true;
+                    {
+                        app.project.add_page();
+                        app.current_page = app.project.pages.len() - 1;
+                        app.project_dirty = true;
+                    }
+                    if ui
+                        .small_button("✏")
+                        .on_hover_text("Renombrar o administrar la página actual (también doble clic o clic derecho en la pestaña)")
+                        .clicked()
+                    {
+                        page_action = Some(PageBarAction::Rename(app.current_page));
+                    }
+                }
+
+                if let Some(act) = page_action {
+                    match act {
+                        PageBarAction::Rename(idx) => {
+                            if let Some(pg) = app.project.pages.get(idx) {
+                                app.page_rename_modal = Some((idx, pg.name.clone()));
+                            }
+                        }
+                        PageBarAction::Duplicate(idx) => {
+                            app.duplicate_page(idx);
+                        }
+                        PageBarAction::MoveLeft(idx) => {
+                            if idx > 0 && idx < app.project.pages.len() {
+                                app.project.pages.swap(idx, idx - 1);
+                                if app.current_page == idx {
+                                    app.current_page = idx - 1;
+                                }
+                                app.project_dirty = true;
+                            }
+                        }
+                        PageBarAction::MoveRight(idx) => {
+                            if idx + 1 < app.project.pages.len() {
+                                app.project.pages.swap(idx, idx + 1);
+                                if app.current_page == idx {
+                                    app.current_page = idx + 1;
+                                }
+                                app.project_dirty = true;
+                            }
+                        }
+                        PageBarAction::Delete(idx) => {
+                            app.delete_page(idx);
+                        }
+                    }
                 }
 
                 // Right side: mode indicator + switch to Playlists view
@@ -200,36 +289,41 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
 
     ui.add_space(8.0);
 
-    // 2. Responsive Pad Grid (fills all remaining center area cleanly)
+    // 2. Responsive Pad Grid (strictly bounded inside available_size so bottom row never overflows!)
     let cols = app.project.grid_cols.max(1);
     let rows = app.project.grid_rows.max(1);
     let page_idx = app.current_page.min(app.project.pages.len().saturating_sub(1));
 
     let avail = ui.available_size();
-    let spacing = 8.0_f32;
-    let pad_w = ((avail.x - spacing * (cols as f32 - 1.0)) / cols as f32).max(120.0);
-    let pad_h = ((avail.y - spacing * (rows as f32 - 1.0)) / rows as f32).max(88.0);
+    let spacing = 7.0_f32;
+    let pad_w = ((avail.x - spacing * (cols as f32 - 1.0) - 2.0) / cols as f32)
+        .floor()
+        .max(96.0);
+    let pad_h = ((avail.y - spacing * (rows as f32 - 1.0) - 2.0) / rows as f32)
+        .floor()
+        .max(58.0);
 
     let mut actions: Vec<PadUiAction> = Vec::new();
 
-    for r in 0..rows {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = spacing;
-            for c in 0..cols {
-                let slot = r * cols + c;
-                if slot >= app.project.pages[page_idx].pads.len() {
-                    continue;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(spacing);
+        for r in 0..rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = spacing;
+                for c in 0..cols {
+                    let slot = r * cols + c;
+                    if slot >= app.project.pages[page_idx].pads.len() {
+                        continue;
+                    }
+                    if let Some(act) =
+                        draw_single_pad(app, ui, page_idx, slot, Vec2::new(pad_w, pad_h))
+                    {
+                        actions.push(act);
+                    }
                 }
-                if let Some(act) = draw_single_pad(app, ui, page_idx, slot, Vec2::new(pad_w, pad_h))
-                {
-                    actions.push(act);
-                }
-            }
-        });
-        if r + 1 < rows {
-            ui.add_space(spacing);
+            });
         }
-    }
+    });
 
     // Apply collected pad actions cleanly
     for act in actions {
@@ -250,6 +344,14 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
             PadUiAction::Clear(p, s) => app.clear_pad(p, s),
         }
     }
+}
+
+enum PageBarAction {
+    Rename(usize),
+    Duplicate(usize),
+    MoveLeft(usize),
+    MoveRight(usize),
+    Delete(usize),
 }
 
 enum PadUiAction {

@@ -498,11 +498,10 @@ impl AudioEngine {
         }
     }
 
-    pub fn stop_non_solo_safe(&self, except_voice_key: &str, fade_ms: f32) {
+    pub fn stop_non_solo_safe(&self, except_voice_key: &str) {
         for tx in self.all_cmd_senders() {
             let _ = tx.send(MixerCommand::StopNonSoloSafe {
                 except_voice_key: except_voice_key.to_string(),
-                fade_ms,
             });
         }
     }

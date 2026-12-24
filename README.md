@@ -2,7 +2,7 @@
 
 Estación de audio broadcast **100% Rust nativo** enfocada en botonera **SoundPad**, **Editor de Onda estéreo**, **Sound Properties avanzados** y **Doble Playlist simultánea**, diseñada para máxima velocidad y baja latencia en vivo.
 
-## Características Principales (v0.0.3)
+## Características Principales (v0.0.4)
 
 * **Botonera SoundPad Moderna:** grilla configurable (`4×4`, `5×4`, `4×3`), páginas dinámicas (`Page A..D` + páginas ilimitadas), vúmetros estéreo L/R en vivo, `Edit Mode`, `Copy / Move / Delete`, `BIG DISPLAY` y candado **`Live Lock`** para uso en vivo.
 * **Motor de Audio Multi-Salida (WASAPI):** salidas simultáneas independientes (**Main / Aire**, **Monitor / Cue**, **Aux 1**, **Aux 2**) y selección de **salida de audio y par de canales (Ch 1–8) independiente por cada track**.
@@ -16,8 +16,8 @@ Estación de audio broadcast **100% Rust nativo** enfocada en botonera **SoundPa
 ## Descarga (Windows)
 
 Visita la sección **[Releases](../../releases)** para descargar:
-* **`SoundPadRS-v0.0.3-Setup-Windows.exe`** — Instalador completo para Windows (100% autocontenido, sin dependencias externas).
-* **`SoundPadRS-v0.0.3-Portable-Windows.zip`** — Versión portable (sin instalación; guarda configuración y proyectos en su propia carpeta).
+* **`SoundPadRS-v0.0.4-Setup-Windows.exe`** — Instalador completo para Windows (100% autocontenido, sin dependencias externas).
+* **`SoundPadRS-v0.0.4-Portable-Windows.zip`** — Versión portable (sin instalación; guarda configuración y proyectos en su propia carpeta).
 
 ## Compilación desde Código Fuente
 

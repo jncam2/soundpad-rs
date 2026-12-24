@@ -78,8 +78,7 @@ pub fn show_playlists_full_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
 
 fn draw_playlist_column(app: &mut SoundPadApp, ui: &mut egui::Ui, pl_idx: usize) {
     let prefix = if pl_idx == 0 { "A" } else { "B" };
-    let voice_key = SoundPadApp::playlist_voice_key(pl_idx);
-    let active_tel = app.audio.active_voices.get(&voice_key).cloned();
+    let active_tel = app.active_playlist_telemetry(pl_idx);
     let playing_item = app.playlist_playing[pl_idx];
 
     let mut action_add_files = false;
@@ -265,7 +264,7 @@ fn draw_playlist_column(app: &mut SoundPadApp, ui: &mut egui::Ui, pl_idx: usize)
                                         let lbl = ui.add(
                                             egui::Label::new(
                                                 RichText::new(title)
-                                                    .size(12.5)
+                                                    .size(if item.big_display { 15.0 } else { 12.5 })
                                                     .strong()
                                                     .color(Color32::WHITE),
                                             )
@@ -277,6 +276,24 @@ fn draw_playlist_column(app: &mut SoundPadApp, ui: &mut egui::Ui, pl_idx: usize)
                                         }
                                         if lbl.double_clicked() {
                                             action_play_item = Some(i);
+                                        }
+
+                                        if item.playlist_stop_at_end {
+                                            theme::badge(ui, "⬇ STOP", theme::ACCENT_RED, Color32::WHITE);
+                                        }
+                                        if item.playlist_loop_at_end {
+                                            theme::badge(ui, "⬆ LOOP", theme::ACCENT_AMBER, Color32::BLACK);
+                                        }
+                                        if item.playlist_crossfade_next {
+                                            theme::badge(ui, "🔀 XFADE", theme::ACCENT_CYAN, Color32::BLACK);
+                                        }
+                                        if item.output_device.is_some() {
+                                            theme::badge(
+                                                ui,
+                                                &item.routing_badge(),
+                                                theme::BG_DARK,
+                                                theme::ACCENT_EMERALD,
+                                            );
                                         }
 
                                         ui.with_layout(
@@ -398,18 +415,18 @@ fn draw_playlist_column(app: &mut SoundPadApp, ui: &mut egui::Ui, pl_idx: usize)
 /// Persistent Bottom Dock (always visible in both SoundPad and Playlists views!)
 pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
     egui::TopBottomPanel::bottom("bottom_dock")
-        .exact_height(98.0)
+        .exact_height(106.0)
         .frame(
             egui::Frame::NONE
                 .fill(theme::BG_PANEL)
-                .inner_margin(egui::Margin::symmetric(12, 8))
+                .inner_margin(egui::Margin::symmetric(12, 7))
                 .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
         )
         .show(ctx, |ui| {
             let total_w = ui.available_width();
             let stop_w = 148.0;
-            let mixer_w = 210.0;
-            let deck_w = ((total_w - stop_w - mixer_w - 36.0) * 0.5).max(180.0);
+            let mixer_w = 214.0;
+            let deck_w = ((total_w - stop_w - mixer_w - 36.0) * 0.5).max(175.0);
 
             ui.horizontal_centered(|ui| {
                 // Playlist 1 mini-deck
@@ -421,6 +438,7 @@ pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                 // Emergency Stop All Pads & Stop All Playlists
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
                     ui.set_width(stop_w);
                     if ui
                         .add(
@@ -431,7 +449,7 @@ pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
                                     .color(Color32::WHITE),
                             )
                             .fill(theme::ACCENT_RED)
-                            .min_size(Vec2::new(stop_w, 36.0)),
+                            .min_size(Vec2::new(stop_w, 40.0)),
                         )
                         .on_hover_text(format!(
                             "Detiene todos los pads con fade de {:.0} ms",
@@ -441,7 +459,6 @@ pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
                     {
                         app.stop_all_pads();
                     }
-                    ui.add_space(4.0);
                     if ui
                         .add(
                             egui::Button::new(
@@ -451,7 +468,7 @@ pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
                                     .color(Color32::WHITE),
                             )
                             .fill(Color32::from_rgb(180, 83, 9))
-                            .min_size(Vec2::new(stop_w, 34.0)),
+                            .min_size(Vec2::new(stop_w, 40.0)),
                         )
                         .clicked()
                     {
@@ -461,22 +478,32 @@ pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                 ui.add_space(8.0);
 
-                // Master & Monitor Volume + Live VU Meters
+                // Master & Monitor Volume + Live VU Meters (strictly sized to fit inside dock!)
                 egui::Frame::NONE
                     .fill(theme::BG_DARK)
                     .corner_radius(CornerRadius::same(8))
                     .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
-                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.set_width(mixer_w - 16.0);
+                        ui.set_height(80.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         ui.vertical(|ui| {
                             // Main bus
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("MAIN").size(10.5).strong().color(theme::ACCENT_EMERALD));
+                                ui.label(
+                                    RichText::new("MAIN")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(theme::ACCENT_EMERALD),
+                                );
                                 if ui
                                     .add(
-                                        egui::Slider::new(&mut app.config.audio.master_volume, 0.0..=1.5)
-                                            .show_value(false),
+                                        egui::Slider::new(
+                                            &mut app.config.audio.master_volume,
+                                            0.0..=1.5,
+                                        )
+                                        .show_value(false),
                                     )
                                     .changed()
                                 {
@@ -485,18 +512,29 @@ pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
                                 }
                             });
                             let (ml, mr) = app.audio.bus_meters(BusId::Main);
-                            let (r1, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0), egui::Sense::hover());
+                            let (r1, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 10.0),
+                                egui::Sense::hover(),
+                            );
                             theme::draw_vu_horizontal(ui.painter(), r1, ml, mr);
 
                             ui.add_space(4.0);
 
                             // Monitor / Cue bus
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("CUE ").size(10.5).strong().color(theme::ACCENT_CYAN));
+                                ui.label(
+                                    RichText::new("CUE ")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(theme::ACCENT_CYAN),
+                                );
                                 if ui
                                     .add(
-                                        egui::Slider::new(&mut app.config.audio.monitor_volume, 0.0..=1.5)
-                                            .show_value(false),
+                                        egui::Slider::new(
+                                            &mut app.config.audio.monitor_volume,
+                                            0.0..=1.5,
+                                        )
+                                        .show_value(false),
                                     )
                                     .changed()
                                 {
@@ -507,7 +545,10 @@ pub fn show_bottom_dock(app: &mut SoundPadApp, ctx: &egui::Context) {
                                 }
                             });
                             let (cl, cr) = app.audio.bus_meters(BusId::Monitor);
-                            let (r2, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 12.0), egui::Sense::hover());
+                            let (r2, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 10.0),
+                                egui::Sense::hover(),
+                            );
                             theme::draw_vu_horizontal(ui.painter(), r2, cl, cr);
                         });
                     });
@@ -526,8 +567,7 @@ fn draw_playlist_mini_deck(
     } else {
         theme::ACCENT_VIOLET
     };
-    let voice_key = SoundPadApp::playlist_voice_key(pl_idx);
-    let tel = app.audio.active_voices.get(&voice_key).cloned();
+    let tel = app.active_playlist_telemetry(pl_idx);
     let is_playing = tel.as_ref().map(|t| !t.paused).unwrap_or(false);
 
     let active_idx = app.playlist_playing[pl_idx].unwrap_or(app.playlist_cursors[pl_idx]);

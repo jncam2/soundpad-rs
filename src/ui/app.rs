@@ -66,6 +66,9 @@ pub struct SoundPadApp {
 
     pub playlist_cursors: [usize; 2],
     pub playlist_playing: [Option<usize>; 2],
+    /// Alternates voice keys (`pl_0_a` / `pl_0_b`) so real cross-fade overlaps smoothly.
+    pub playlist_voice_slot: [bool; 2],
+    pub playlist_xfade_fired: [bool; 2],
 
     pub browser_current_dir: Option<PathBuf>,
     pub browser_entries: Vec<PathBuf>,
@@ -78,6 +81,7 @@ pub struct SoundPadApp {
     pub sound_properties: Option<SoundPropertiesState>,
     pub settings_open: bool,
     pub new_project_name_input: Option<String>,
+    pub page_rename_modal: Option<(usize, String)>,
     pub toast: Option<(String, Instant)>,
 }
 
@@ -124,6 +128,8 @@ impl SoundPadApp {
             current_page: 0,
             playlist_cursors: [0, 0],
             playlist_playing: [None, None],
+            playlist_voice_slot: [false, false],
+            playlist_xfade_fired: [false, false],
             browser_current_dir,
             browser_entries,
             browser_search: String::new(),
@@ -134,6 +140,7 @@ impl SoundPadApp {
             sound_properties: None,
             settings_open: false,
             new_project_name_input: None,
+            page_rename_modal: None,
             toast: None,
         }
     }
@@ -142,8 +149,50 @@ impl SoundPadApp {
         format!("pad_{}_{}", page, slot)
     }
 
-    pub fn playlist_voice_key(pl_idx: usize) -> String {
-        format!("pl_{}", pl_idx)
+    pub fn playlist_voice_key(&self, pl_idx: usize) -> String {
+        let suffix = if self.playlist_voice_slot[pl_idx] {
+            "b"
+        } else {
+            "a"
+        };
+        format!("pl_{}_{}", pl_idx, suffix)
+    }
+
+    pub fn active_playlist_telemetry(
+        &self,
+        pl_idx: usize,
+    ) -> Option<crate::audio::mixer::VoiceTelemetry> {
+        let key = self.playlist_voice_key(pl_idx);
+        self.audio.active_voices.get(&key).cloned()
+    }
+
+    pub fn duplicate_page(&mut self, idx: usize) {
+        if let Some(pg) = self.project.pages.get(idx).cloned() {
+            let mut copy = pg;
+            copy.name = format!("{} (Copia)", copy.name);
+            let insert_at = (idx + 1).min(self.project.pages.len());
+            self.project.pages.insert(insert_at, copy);
+            self.current_page = insert_at;
+            self.project_dirty = true;
+            self.hotkeys
+                .rebuild_from_project(&self.project, self.config.global_hotkeys_enabled);
+            self.show_toast("Página duplicada");
+        }
+    }
+
+    pub fn delete_page(&mut self, idx: usize) {
+        if self.project.pages.len() <= 1 || idx >= self.project.pages.len() {
+            return;
+        }
+        self.stop_all_pads();
+        self.project.pages.remove(idx);
+        if self.current_page >= self.project.pages.len() {
+            self.current_page = self.project.pages.len() - 1;
+        }
+        self.project_dirty = true;
+        self.hotkeys
+            .rebuild_from_project(&self.project, self.config.global_hotkeys_enabled);
+        self.show_toast("Página eliminada");
     }
 
     pub fn show_toast(&mut self, msg: impl Into<String>) {
@@ -355,8 +404,8 @@ impl SoundPadApp {
             .trigger_pad(&key, VoiceGroup::Pad, &pad, clip, 0.0, None);
         if started {
             if pad.solo_mode {
-                self.audio
-                    .stop_non_solo_safe(&key, self.project.stop_all_fade_ms);
+                // Stops other non-SOLO-SAFE pads using each stopping sound's own Release time!
+                self.audio.stop_non_solo_safe(&key);
             }
             if pad.timeline_stop {
                 self.stop_all_playlists();
@@ -555,9 +604,9 @@ impl SoundPadApp {
     }
 
     pub fn toggle_play_playlist(&mut self, pl_idx: usize) {
-        let key = Self::playlist_voice_key(pl_idx);
+        let key = self.playlist_voice_key(pl_idx);
         if self.audio.active_voices.contains_key(&key) {
-            // Pause/resume or start
+            // Pause/resume current track
             let mut tmp = PadConfig::empty("pl", 0);
             tmp.playback_mode = PlaybackMode::PlayPause;
             if let Some(idx) = self.playlist_playing[pl_idx] {
@@ -586,6 +635,10 @@ impl SoundPadApp {
     }
 
     pub fn play_playlist_item(&mut self, pl_idx: usize, index: usize) {
+        self.play_playlist_item_internal(pl_idx, index, false);
+    }
+
+    fn play_playlist_item_internal(&mut self, pl_idx: usize, index: usize, is_crossfade: bool) {
         let len = self.project.playlists[pl_idx].items.len();
         if len == 0 {
             return;
@@ -602,6 +655,17 @@ impl SoundPadApp {
             return;
         };
 
+        let old_key = self.playlist_voice_key(pl_idx);
+        if is_crossfade {
+            // Let outgoing track fade out cleanly over its own Release time while next track starts!
+            self.audio.stop_voice(&old_key, None);
+            self.playlist_voice_slot[pl_idx] = !self.playlist_voice_slot[pl_idx];
+        } else {
+            // Stop any other lingering voice in this playlist cleanly
+            self.audio.stop_group(VoiceGroup::Playlist(pl_idx), 25.0);
+            self.playlist_voice_slot[pl_idx] = !self.playlist_voice_slot[pl_idx];
+        }
+
         let mut play_cfg = item;
         play_cfg.playback_mode = PlaybackMode::PlayRestart;
         let pl_vol = self.project.playlists[pl_idx].volume_db;
@@ -611,8 +675,8 @@ impl SoundPadApp {
         } else {
             Some(self.project.playlists[pl_idx].routing)
         };
-        let key = Self::playlist_voice_key(pl_idx);
-        let started = self.audio.trigger_pad(
+        let key = self.playlist_voice_key(pl_idx);
+        self.audio.trigger_pad(
             &key,
             VoiceGroup::Playlist(pl_idx),
             &play_cfg,
@@ -620,19 +684,50 @@ impl SoundPadApp {
             pl_vol,
             override_routing,
         );
-        if started && play_cfg.solo_mode {
-            self.audio
-                .stop_non_solo_safe(&key, self.project.stop_all_fade_ms);
-        }
         self.playlist_cursors[pl_idx] = idx;
         self.playlist_playing[pl_idx] = Some(idx);
+        self.playlist_xfade_fired[pl_idx] = false;
     }
 
     pub fn stop_playlist(&mut self, pl_idx: usize) {
-        let key = Self::playlist_voice_key(pl_idx);
         self.audio
-            .stop_voice(&key, Some(self.project.stop_all_fade_ms));
+            .stop_group(VoiceGroup::Playlist(pl_idx), self.project.stop_all_fade_ms);
         self.playlist_playing[pl_idx] = None;
+        self.playlist_xfade_fired[pl_idx] = false;
+    }
+
+    fn compute_next_playlist_index(&self, pl_idx: usize, cur: usize) -> Option<usize> {
+        let pl = &self.project.playlists[pl_idx];
+        let len = pl.items.len();
+        if len == 0 || cur >= len {
+            return None;
+        }
+        let item = &pl.items[cur];
+        if item.playlist_stop_at_end {
+            return None;
+        }
+        if item.playlist_loop_at_end {
+            // Find first item of the current block (right after the previous stop marker, or 0)
+            let mut block_start = 0;
+            for i in (0..cur).rev() {
+                if pl.items[i].playlist_stop_at_end {
+                    block_start = i + 1;
+                    break;
+                }
+            }
+            return Some(block_start.min(len - 1));
+        }
+        match pl.mode {
+            PlaylistMode::Sequential => {
+                if cur + 1 < len {
+                    Some(cur + 1)
+                } else {
+                    None
+                }
+            }
+            PlaylistMode::LoopAll => Some((cur + 1) % len),
+            PlaylistMode::StopAfterEach => None,
+        }
     }
 
     pub fn next_playlist_item(&mut self, pl_idx: usize) {
@@ -700,34 +795,47 @@ impl SoundPadApp {
             }
         }
 
-        // 2. Audio telemetry + Playlist auto-advance
+        // 2. Audio telemetry + Playlist auto-advance & real Cross-Fade
         let finished = self.audio.poll_telemetry();
-        for (_key, group, natural_end) in finished {
+
+        // Check if any playing playlist track has CROSS-FADE TO NEXT SOUND due now!
+        for pl_idx in 0..2 {
+            if self.playlist_xfade_fired[pl_idx] {
+                continue;
+            }
+            let Some(cur) = self.playlist_playing[pl_idx] else {
+                continue;
+            };
+            let Some(item) = self.project.playlists[pl_idx].items.get(cur) else {
+                continue;
+            };
+            if !item.playlist_crossfade_next || item.playlist_stop_at_end {
+                continue;
+            }
+            if let Some(tel) = self.active_playlist_telemetry(pl_idx) {
+                if !tel.paused && !tel.stopping && tel.real_remaining_ms <= item.release_ms as f64 {
+                    if let Some(next_idx) = self.compute_next_playlist_index(pl_idx, cur) {
+                        self.playlist_xfade_fired[pl_idx] = true;
+                        self.play_playlist_item_internal(pl_idx, next_idx, true);
+                    }
+                }
+            }
+        }
+
+        for (finished_key, group, natural_end) in finished {
             if let VoiceGroup::Playlist(pl_idx) = group {
-                if !natural_end {
+                // Only advance if the finished voice is the CURRENT active slot (not an outgoing crossfade!)
+                if !natural_end || finished_key != self.playlist_voice_key(pl_idx) {
                     continue;
                 }
                 let len = self.project.playlists[pl_idx].items.len();
-                let mode = self.project.playlists[pl_idx].mode;
                 if let Some(cur) = self.playlist_playing[pl_idx] {
-                    match mode {
-                        PlaylistMode::Sequential => {
-                            if cur + 1 < len {
-                                self.play_playlist_item(pl_idx, cur + 1);
-                            } else {
-                                self.playlist_playing[pl_idx] = None;
-                            }
-                        }
-                        PlaylistMode::LoopAll => {
-                            if len > 0 {
-                                self.play_playlist_item(pl_idx, (cur + 1) % len);
-                            }
-                        }
-                        PlaylistMode::StopAfterEach => {
-                            self.playlist_playing[pl_idx] = None;
-                            if len > 0 {
-                                self.playlist_cursors[pl_idx] = (cur + 1) % len;
-                            }
+                    if let Some(next_idx) = self.compute_next_playlist_index(pl_idx, cur) {
+                        self.play_playlist_item(pl_idx, next_idx);
+                    } else {
+                        self.playlist_playing[pl_idx] = None;
+                        if len > 0 {
+                            self.playlist_cursors[pl_idx] = (cur + 1) % len;
                         }
                     }
                 }
@@ -777,6 +885,26 @@ impl SoundPadApp {
                     self.trigger_pad(p_idx, s_idx);
                 } else {
                     self.release_pad_hold(p_idx, s_idx);
+                }
+            }
+
+            // Also match MIDI bindings assigned to Playlist items
+            if ev.pressed {
+                let mut matched_pl = Vec::new();
+                for (pl_idx, pl) in self.project.playlists.iter().enumerate() {
+                    for (it_idx, item) in pl.items.iter().enumerate() {
+                        if !item.midi_enabled {
+                            continue;
+                        }
+                        if let Some(binding) = item.midi {
+                            if binding.matches(ev.binding, item.midi_channel_mode) {
+                                matched_pl.push((pl_idx, it_idx));
+                            }
+                        }
+                    }
+                }
+                for (pl_idx, it_idx) in matched_pl {
+                    self.play_playlist_item(pl_idx, it_idx);
                 }
             }
         }
@@ -846,10 +974,96 @@ impl eframe::App for SoundPadApp {
                 MainView::Playlists => show_playlists_full_view(self, ui),
             });
 
-        // Modals
+        // Native OS Popup Windows
         show_pad_editor_modal(self, ctx);
         show_sound_properties_modal(self, ctx);
         show_settings_modal(self, ctx);
+
+        // Native OS Popup for Page Rename / Manage
+        if let Some((pg_idx, mut name_buf)) = self.page_rename_modal.take() {
+            let mut keep = true;
+            let mut save = false;
+            let mut duplicate = false;
+            let mut delete = false;
+            let can_delete = self.project.pages.len() > 1;
+
+            let vp_id = egui::ViewportId::from_hash_of("page_rename_viewport");
+            let builder = egui::ViewportBuilder::default()
+                .with_title("SoundPad RS — Editar Página")
+                .with_icon(theme::app_icon())
+                .with_inner_size([390.0, 165.0])
+                .with_resizable(false);
+
+            ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
+                if vp_ctx.input(|i| i.viewport().close_requested()) {
+                    keep = false;
+                }
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(theme::BG_PANEL)
+                            .inner_margin(egui::Margin::same(16)),
+                    )
+                    .show(vp_ctx, |ui| {
+                        ui.label("Nombre de la página:");
+                        ui.add_space(4.0);
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut name_buf)
+                                .desired_width(ui.available_width()),
+                        );
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            save = true;
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("✓ Guardar").strong())
+                                        .fill(theme::ACCENT_EMERALD),
+                                )
+                                .clicked()
+                            {
+                                save = true;
+                            }
+                            if ui.button("📋 Duplicar").clicked() {
+                                duplicate = true;
+                            }
+                            if can_delete
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("🗑 Eliminar").color(Color32::WHITE),
+                                        )
+                                        .fill(theme::ACCENT_RED),
+                                    )
+                                    .clicked()
+                            {
+                                delete = true;
+                            }
+                            if ui.button("Cancelar").clicked() {
+                                keep = false;
+                            }
+                        });
+                    });
+            });
+
+            if save {
+                let clean = name_buf.trim().to_string();
+                if !clean.is_empty() {
+                    if let Some(pg) = self.project.pages.get_mut(pg_idx) {
+                        pg.name = clean;
+                        self.project_dirty = true;
+                        self.show_toast("Nombre de página actualizado");
+                    }
+                }
+            } else if duplicate {
+                self.duplicate_page(pg_idx);
+            } else if delete {
+                self.delete_page(pg_idx);
+            } else if keep {
+                self.page_rename_modal = Some((pg_idx, name_buf));
+            }
+        }
 
         // Floating drag preview badge when dragging a file from Sidebar
         if let Some(drag_path) = &self.dragged_file {

@@ -70,7 +70,6 @@ pub enum MixerCommand {
     },
     StopNonSoloSafe {
         except_voice_key: String,
-        fade_ms: f32,
     },
     UpdateParams {
         voice_key: String,
@@ -489,16 +488,14 @@ impl BusMixer {
                         }
                     }
                 }
-                MixerCommand::StopNonSoloSafe {
-                    except_voice_key,
-                    fade_ms,
-                } => {
+                MixerCommand::StopNonSoloSafe { except_voice_key } => {
                     for v in &mut self.voices {
                         if v.group == VoiceGroup::Pad
                             && !v.solo_safe
                             && v.voice_key != except_voice_key
                         {
-                            v.begin_stop(Some(fade_ms), self.bus_sr);
+                            // Activate each stopping sound's own Release time!
+                            v.begin_stop(None, self.bus_sr);
                         }
                     }
                 }
@@ -584,5 +581,84 @@ mod tests {
         mixer.process_interleaved(&mut buf, 2);
         // After attack (~48 frames), amplitude should approach 0.5
         assert!((buf[200 * 2] - 0.5).abs() < 0.02);
+    }
+
+    #[test]
+    fn test_solo_mode_uses_stopping_voice_release() {
+        let (cmd_tx, cmd_rx) = unbounded();
+        let (tel_tx, _tel_rx) = unbounded();
+        let meters = Arc::new(BusSharedMeters::new());
+        let mut mixer = BusMixer::new(BusId::Main, 48000, 1.0, cmd_rx, tel_tx, meters, None);
+
+        let clip = Arc::new(build_clip(
+            48000,
+            vec![0.8; 48000],
+            vec![0.8; 48000],
+        ));
+
+        // Voice A: release_ms = 500ms (24000 frames), not solo_safe
+        cmd_tx
+            .send(MixerCommand::StartVoice(VoiceStartParams {
+                voice_key: "a".into(),
+                group: VoiceGroup::Pad,
+                clip: clip.clone(),
+                start_ms: 0.0,
+                end_ms: None,
+                gain_db: 0.0,
+                gain_l_db: 0.0,
+                gain_r_db: 0.0,
+                pitch_ratio: 1.0,
+                fade_in_ms: 0.0,
+                fade_out_ms: 0.0,
+                attack_ms: 1.0,
+                release_ms: 500.0,
+                loop_mode: LoopMode::Off,
+                channel_pair: 0,
+                solo_safe: false,
+                allow_overlap: false,
+                report_telemetry: true,
+            }))
+            .unwrap();
+
+        // Voice B: solo_safe = true
+        cmd_tx
+            .send(MixerCommand::StartVoice(VoiceStartParams {
+                voice_key: "b".into(),
+                group: VoiceGroup::Pad,
+                clip,
+                start_ms: 0.0,
+                end_ms: None,
+                gain_db: 0.0,
+                gain_l_db: 0.0,
+                gain_r_db: 0.0,
+                pitch_ratio: 1.0,
+                fade_in_ms: 0.0,
+                fade_out_ms: 0.0,
+                attack_ms: 1.0,
+                release_ms: 50.0,
+                loop_mode: LoopMode::Off,
+                channel_pair: 0,
+                solo_safe: true,
+                allow_overlap: false,
+                report_telemetry: true,
+            }))
+            .unwrap();
+
+        let mut buf = vec![0.0_f32; 256 * 2];
+        mixer.process_interleaved(&mut buf, 2);
+
+        // Trigger SOLO from voice "c"
+        cmd_tx
+            .send(MixerCommand::StopNonSoloSafe {
+                except_voice_key: "c".into(),
+            })
+            .unwrap();
+        mixer.process_interleaved(&mut buf, 2);
+
+        let va = mixer.voices.iter().find(|v| v.voice_key == "a").unwrap();
+        let vb = mixer.voices.iter().find(|v| v.voice_key == "b").unwrap();
+        assert!(va.stopping);
+        assert!((va.stop_fade_frames - 24000.0).abs() < 1.0); // Uses voice A's 500ms release!
+        assert!(!vb.stopping); // SOLO SAFE untouched!
     }
 }

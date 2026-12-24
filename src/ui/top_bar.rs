@@ -254,36 +254,54 @@ pub fn show_top_bar(app: &mut SoundPadApp, ctx: &egui::Context) {
             });
         });
 
-    // Optional New Project modal
+    // Native OS popup for New Project
     if let Some(mut name_buf) = app.new_project_name_input.clone() {
         let mut keep_open = true;
         let mut create_now = false;
-        egui::Window::new("✨ Nuevo Proyecto")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label("Nombre del proyecto (puedes crear todos los que necesites):");
-                let resp = ui.text_edit_singleline(&mut name_buf);
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    create_now = true;
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Crear Proyecto").strong())
-                                .fill(theme::ACCENT_BLUE),
-                        )
-                        .clicked()
-                    {
+        let vp_id = egui::ViewportId::from_hash_of("new_project_viewport");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("SoundPad RS — Nuevo Proyecto")
+            .with_icon(theme::app_icon())
+            .with_inner_size([380.0, 145.0])
+            .with_resizable(false);
+
+        ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
+            if vp_ctx.input(|i| i.viewport().close_requested()) {
+                keep_open = false;
+            }
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::NONE
+                        .fill(theme::BG_PANEL)
+                        .inner_margin(egui::Margin::same(16)),
+                )
+                .show(vp_ctx, |ui| {
+                    ui.label("Nombre del proyecto (puedes crear todos los que necesites):");
+                    ui.add_space(6.0);
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut name_buf)
+                            .desired_width(ui.available_width()),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         create_now = true;
                     }
-                    if ui.button("Cancelar").clicked() {
-                        keep_open = false;
-                    }
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Crear Proyecto").strong())
+                                    .fill(theme::ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            create_now = true;
+                        }
+                        if ui.button("Cancelar").clicked() {
+                            keep_open = false;
+                        }
+                    });
                 });
-            });
+        });
 
         if create_now {
             let clean = name_buf.trim().to_string();

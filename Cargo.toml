@@ -1,6 +1,6 @@
 [package]
 name = "soundpad-rs"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2021"
 description = "High-performance native Rust SoundPad, Waveform Editor, and Dual Playlist workstation"
 

@@ -18,6 +18,16 @@ pub const ACCENT_RED: Color32 = Color32::from_rgb(239, 68, 68);
 pub const ACCENT_CYAN: Color32 = Color32::from_rgb(6, 182, 212);
 pub const ACCENT_VIOLET: Color32 = Color32::from_rgb(168, 85, 247);
 
+const APP_ICON_RGBA: &[u8] = include_bytes!("../../assets/icon_64.rgba");
+
+pub fn app_icon() -> std::sync::Arc<egui::IconData> {
+    std::sync::Arc::new(egui::IconData {
+        rgba: APP_ICON_RGBA.to_vec(),
+        width: 64,
+        height: 64,
+    })
+}
+
 pub fn apply_studio_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.window_fill = BG_PANEL;

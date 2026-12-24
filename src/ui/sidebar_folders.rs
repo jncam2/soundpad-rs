@@ -23,7 +23,7 @@ pub fn show_folder_sidebar(app: &mut SoundPadApp, ctx: &egui::Context) {
                 .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
         )
         .show(ctx, |ui| {
-            // Header
+            // Header with Minimize button + Pin Folder button (explanation hidden in tooltip)
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("📁 Carpetas")
@@ -33,11 +33,22 @@ pub fn show_folder_sidebar(app: &mut SoundPadApp, ctx: &egui::Context) {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
+                        .small_button("◀")
+                        .on_hover_text("Minimizar panel de carpetas")
+                        .clicked()
+                    {
+                        app.config.sidebar_open = false;
+                        app.config.save();
+                    }
+
+                    if ui
                         .add(
                             egui::Button::new(RichText::new("+ Anclar").size(11.5).strong())
                                 .fill(theme::ACCENT_BLUE),
                         )
-                        .on_hover_text("Alojar una carpeta local de audios en la barra lateral")
+                        .on_hover_text(
+                            "Alojar una carpeta local de audios para buscar, pre-escuchar y arrastrar directo a cualquier pad o playlist",
+                        )
                         .clicked()
                     {
                         if let Some(folder) = rfd::FileDialog::new().pick_folder() {
@@ -51,20 +62,8 @@ pub fn show_folder_sidebar(app: &mut SoundPadApp, ctx: &egui::Context) {
 
             ui.add_space(6.0);
 
-            // Pinned folders chips
-            if app.config.pinned_folders.is_empty() {
-                egui::Frame::NONE
-                    .fill(theme::BG_DARK)
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new("Ancla tus carpetas de música o efectos para arrastrar audios directo a cualquier pad o playlist.")
-                                .size(11.5)
-                                .color(theme::TEXT_MUTED),
-                        );
-                    });
-            } else {
+            // Pinned folders chips (no bulky explanation box)
+            if !app.config.pinned_folders.is_empty() {
                 let pinned = app.config.pinned_folders.clone();
                 let mut unpin_target: Option<PathBuf> = None;
                 for folder in &pinned {

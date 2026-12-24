@@ -8,7 +8,7 @@ use std::process::Command;
 
 const APP_BYTES: &[u8] = include_bytes!("../../target/release/soundpad-rs.exe");
 const APP_ICON_RGBA: &[u8] = include_bytes!("../../assets/icon_64.rgba");
-const APP_VERSION: &str = "0.0.3";
+const APP_VERSION: &str = "0.0.4";
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 enum InstallStage {

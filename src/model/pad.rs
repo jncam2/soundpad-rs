@@ -254,6 +254,15 @@ pub struct PadConfig {
     /// BIG DISPLAY: render pad title in large bold font.
     #[serde(default)]
     pub big_display: bool,
+    /// Playlist Control: stop playlist when this sound ends.
+    #[serde(default)]
+    pub playlist_stop_at_end: bool,
+    /// Playlist Control: loop playlist from start of block when this sound ends.
+    #[serde(default)]
+    pub playlist_loop_at_end: bool,
+    /// Playlist Control: cross-fade into next sound `release_ms` before end.
+    #[serde(default)]
+    pub playlist_crossfade_next: bool,
     pub hotkey: Option<HotkeyBinding>,
 }
 
@@ -293,6 +302,9 @@ impl PadConfig {
             timeline_play: false,
             timeline_stop: false,
             big_display: false,
+            playlist_stop_at_end: false,
+            playlist_loop_at_end: false,
+            playlist_crossfade_next: false,
             hotkey: None,
         }
     }

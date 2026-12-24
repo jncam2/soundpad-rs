@@ -98,15 +98,26 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
     let mut change_file = false;
     let mut live_params_changed = false;
 
-    let title = format!("🎛 Editor de Onda — {}", editor.pad.display_title());
-    egui::Window::new(title)
-        .collapsible(false)
-        .resizable(true)
-        .default_size(Vec2::new(920.0, 620.0))
-        .min_size(Vec2::new(760.0, 520.0))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, |ui| {
-            // 1. Stereo Waveform Display + Zoom Controls
+    let title = format!("SoundPad RS — Editor de Onda: {}", editor.pad.display_title());
+    let viewport_id = egui::ViewportId::from_hash_of("pad_editor_viewport");
+    let builder = egui::ViewportBuilder::default()
+        .with_title(title)
+        .with_icon(theme::app_icon())
+        .with_inner_size([960.0, 640.0])
+        .with_min_inner_size([780.0, 540.0]);
+
+    ctx.show_viewport_immediate(viewport_id, builder, |vp_ctx, _class| {
+        if vp_ctx.input(|i| i.viewport().close_requested()) {
+            cancel_and_close = true;
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG_PANEL)
+                    .inner_margin(egui::Margin::same(12)),
+            )
+            .show(vp_ctx, |ui| {
+                // 1. Stereo Waveform Display + Zoom Controls
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Forma de Onda Estéreo (Arrastra los marcadores azul/ámbar para Start y End)")
@@ -660,7 +671,8 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                     }
                 });
             });
-        });
+            });
+    });
 
     if live_params_changed {
         app.audio.update_live_params(preview_voice_key, &editor.pad);
@@ -698,8 +710,9 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
     if open_properties {
         app.audio.refresh_devices();
+        let is_playlist = matches!(editor.target, EditorTarget::PlaylistItem { .. });
         app.sound_properties = Some(crate::ui::sound_properties::SoundPropertiesState::new(
-            crate::ui::sound_properties::PropertiesOrigin::FromPadEditor,
+            crate::ui::sound_properties::PropertiesOrigin::FromPadEditor { is_playlist },
             editor.pad.clone(),
         ));
     }

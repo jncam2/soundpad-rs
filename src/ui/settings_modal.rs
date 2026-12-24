@@ -16,14 +16,25 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
     let mut rebuild_hotkeys = false;
     let mut toggle_record = false;
 
-    egui::Window::new("⚙ Configuración de Audio, Entradas/Salidas, MIDI y Atajos")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(true)
-        .default_size(Vec2::new(640.0, 560.0))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+    let viewport_id = egui::ViewportId::from_hash_of("settings_viewport");
+    let builder = egui::ViewportBuilder::default()
+        .with_title("SoundPad RS — Configuración de Audio, Entradas/Salidas, MIDI y Atajos")
+        .with_icon(theme::app_icon())
+        .with_inner_size([660.0, 600.0])
+        .with_min_inner_size([560.0, 480.0]);
+
+    ctx.show_viewport_immediate(viewport_id, builder, |vp_ctx, _class| {
+        if vp_ctx.input(|i| i.viewport().close_requested()) {
+            open = false;
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG_PANEL)
+                    .inner_margin(egui::Margin::same(14)),
+            )
+            .show(vp_ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
                 // 1. Multi-Output Audio Devices
                 ui.heading(RichText::new("🔊 Salidas de Audio Simultáneas (WASAPI)").size(15.0).color(theme::ACCENT_CYAN));
                 ui.label(
@@ -286,6 +297,7 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 });
             });
         });
+    });
 
     app.settings_open = open;
 
