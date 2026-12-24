@@ -21,14 +21,11 @@ pub enum Icon {
     Minus,
     Refresh,
     ChevronLeft,
-    ChevronRight,
     ChevronUp,
     ChevronDown,
     Grid,
     Playlist,
-    Headphones,
     Crossfade,
-    Loop,
     Image,
     Check,
     Close,
@@ -214,14 +211,6 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             ];
             painter.add(egui::Shape::line(pts, stroke));
         }
-        Icon::ChevronRight => {
-            let pts = vec![
-                Pos2::new(c.x - r * 0.35, c.y - r * 0.7),
-                Pos2::new(c.x + r * 0.45, c.y),
-                Pos2::new(c.x - r * 0.35, c.y + r * 0.7),
-            ];
-            painter.add(egui::Shape::line(pts, stroke));
-        }
         Icon::ChevronUp => {
             let pts = vec![
                 Pos2::new(c.x - r * 0.65, c.y + r * 0.3),
@@ -253,26 +242,9 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 );
             }
         }
-        Icon::Headphones => {
-            let pts: Vec<Pos2> = (0..=12)
-                .map(|i| {
-                    let ang = std::f32::consts::PI + (i as f32 / 12.0) * std::f32::consts::PI;
-                    Pos2::new(c.x + ang.cos() * r * 0.72, c.y + r * 0.1 + ang.sin() * r * 0.72)
-                })
-                .collect();
-            painter.add(egui::Shape::line(pts, stroke));
-            let cup_l = Rect::from_center_size(Pos2::new(c.x - r * 0.72, c.y + r * 0.38), Vec2::new(r * 0.38, r * 0.75));
-            let cup_r = Rect::from_center_size(Pos2::new(c.x + r * 0.72, c.y + r * 0.38), Vec2::new(r * 0.38, r * 0.75));
-            painter.rect_filled(cup_l, CornerRadius::same(2), color);
-            painter.rect_filled(cup_r, CornerRadius::same(2), color);
-        }
         Icon::Crossfade => {
             painter.line_segment([Pos2::new(c.x - r * 0.8, c.y + r * 0.6), Pos2::new(c.x + r * 0.8, c.y - r * 0.6)], stroke);
             painter.line_segment([Pos2::new(c.x - r * 0.8, c.y - r * 0.6), Pos2::new(c.x + r * 0.8, c.y + r * 0.6)], stroke);
-        }
-        Icon::Loop => {
-            let box_r = Rect::from_center_size(c, Vec2::new(r * 1.65, r * 1.15));
-            painter.rect_stroke(box_r, CornerRadius::same(4), stroke, StrokeKind::Inside);
         }
         Icon::Image => {
             let box_r = Rect::from_center_size(c, Vec2::new(r * 1.7, r * 1.4));
@@ -303,7 +275,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
     }
 }
 
-/// Compact square icon-only button with vector icon.
+/// Compact square icon-only button with smooth 300ms hover fade.
 pub fn icon_btn(
     ui: &mut Ui,
     icon: Icon,
@@ -313,30 +285,30 @@ pub fn icon_btn(
     tooltip: &str,
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hov_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), crate::ui::theme::ANIM_FADE_SECS);
+    let hover_fill = Color32::from_rgb(
+        fill.r().saturating_add(22),
+        fill.g().saturating_add(22),
+        fill.b().saturating_add(26),
+    );
     let bg = if resp.is_pointer_button_down_on() {
         fill.linear_multiply(1.25)
-    } else if resp.hovered() {
-        Color32::from_rgb(
-            fill.r().saturating_add(16),
-            fill.g().saturating_add(16),
-            fill.b().saturating_add(18),
-        )
     } else {
-        fill
+        crate::ui::theme::lerp_color(fill, hover_fill, hov_t)
     };
+    let border = crate::ui::theme::lerp_color(
+        Color32::from_rgb(48, 56, 74),
+        Color32::from_rgb(96, 130, 190),
+        hov_t,
+    );
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(6), bg);
     painter.rect_stroke(
         rect,
         CornerRadius::same(6),
-        Stroke::new(
-            1.0_f32,
-            if resp.hovered() {
-                Color32::from_rgb(90, 115, 160)
-            } else {
-                Color32::from_rgb(48, 56, 74)
-            },
-        ),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
     let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(size.y.min(size.x) * 0.56));
@@ -352,7 +324,7 @@ pub fn icon_btn(
     }
 }
 
-/// Vector icon + crisp text label button.
+/// Vector icon + crisp text label button with smooth 300ms hover fade.
 pub fn icon_label_btn(
     ui: &mut Ui,
     icon: Icon,
@@ -364,33 +336,31 @@ pub fn icon_label_btn(
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
     let pad_x = 10.0;
     let icon_sz = 13.0;
-    let gap = 6.0;
+    let gap = if label.is_empty() { 0.0 } else { 6.0 };
     let w = pad_x * 2.0 + icon_sz + gap + galley.size().x;
     let h = 26.0;
 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
-    let bg = if resp.hovered() {
-        Color32::from_rgb(
-            fill.r().saturating_add(14),
-            fill.g().saturating_add(14),
-            fill.b().saturating_add(18),
-        )
-    } else {
-        fill
-    };
+    let hov_t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), crate::ui::theme::ANIM_FADE_SECS);
+    let hover_fill = Color32::from_rgb(
+        fill.r().saturating_add(18),
+        fill.g().saturating_add(18),
+        fill.b().saturating_add(24),
+    );
+    let bg = crate::ui::theme::lerp_color(fill, hover_fill, hov_t);
+    let border = crate::ui::theme::lerp_color(
+        Color32::from_rgb(52, 62, 82),
+        Color32::from_rgb(100, 138, 200),
+        hov_t,
+    );
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(6), bg);
     painter.rect_stroke(
         rect,
         CornerRadius::same(6),
-        Stroke::new(
-            1.0_f32,
-            if resp.hovered() {
-                Color32::from_rgb(95, 125, 180)
-            } else {
-                Color32::from_rgb(52, 62, 82)
-            },
-        ),
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
 

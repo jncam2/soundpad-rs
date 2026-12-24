@@ -309,8 +309,8 @@ impl BusMixer {
             while idx < self.voices.len() {
                 let v = &mut self.voices[idx];
                 if v.paused {
-                    v.peak_l *= 0.995;
-                    v.peak_r *= 0.995;
+                    v.peak_l = flush_denormal(v.peak_l * 0.96);
+                    v.peak_r = flush_denormal(v.peak_r * 0.96);
                     idx += 1;
                     continue;
                 }
@@ -446,10 +446,13 @@ impl BusMixer {
             }
         }
 
-        // Smooth decay on bus meters
+        // Smooth decay on bus meters with denormal flush-to-zero (prevents x86 subnormal slowdown!)
         let (prev_l, prev_r) = self.meters.load();
-        self.meters
-            .store(bus_peak_l.max(prev_l * 0.85), bus_peak_r.max(prev_r * 0.85));
+        let decay = 0.85_f32.powf((frames as f32 / 512.0).clamp(0.25, 4.0));
+        self.meters.store(
+            flush_denormal(bus_peak_l.max(prev_l * decay)),
+            flush_denormal(bus_peak_r.max(prev_r * decay)),
+        );
 
         for (voice_key, group, natural_end) in finished {
             let _ = self.telemetry_tx.try_send(TelemetryEvent::VoiceFinished {
@@ -462,34 +465,36 @@ impl BusMixer {
         self.frames_since_telemetry += frames;
         if self.frames_since_telemetry >= self.telemetry_interval_frames {
             self.frames_since_telemetry = 0;
-            let mut snapshot = Vec::with_capacity(self.voices.len());
-            for v in &mut self.voices {
-                if v.report_telemetry {
-                    let clip_sr = v.clip.sample_rate.max(1) as f64;
-                    let pos_ms = (v.pos_frames / clip_sr) * 1000.0;
-                    let start_ms = (v.start_frame / clip_sr) * 1000.0;
-                    let end_ms = (v.end_frame / clip_sr) * 1000.0;
-                    let real_rem = ((end_ms - pos_ms).max(0.0)) / (v.speed_ratio as f64);
-                    snapshot.push(VoiceTelemetry {
-                        voice_key: v.voice_key.clone(),
-                        group: v.group,
-                        position_ms: pos_ms,
-                        start_ms,
-                        end_ms,
-                        real_remaining_ms: real_rem,
-                        peak_l: v.peak_l,
-                        peak_r: v.peak_r,
-                        paused: v.paused,
-                        stopping: v.stopping,
-                    });
+            if !self.voices.is_empty() {
+                let mut snapshot = Vec::with_capacity(self.voices.len());
+                for v in &mut self.voices {
+                    if v.report_telemetry {
+                        let clip_sr = v.clip.sample_rate.max(1) as f64;
+                        let pos_ms = (v.pos_frames / clip_sr) * 1000.0;
+                        let start_ms = (v.start_frame / clip_sr) * 1000.0;
+                        let end_ms = (v.end_frame / clip_sr) * 1000.0;
+                        let real_rem = ((end_ms - pos_ms).max(0.0)) / (v.speed_ratio as f64);
+                        snapshot.push(VoiceTelemetry {
+                            voice_key: v.voice_key.clone(),
+                            group: v.group,
+                            position_ms: pos_ms,
+                            start_ms,
+                            end_ms,
+                            real_remaining_ms: real_rem,
+                            peak_l: v.peak_l,
+                            peak_r: v.peak_r,
+                            paused: v.paused,
+                            stopping: v.stopping,
+                        });
+                    }
+                    v.peak_l = flush_denormal(v.peak_l * 0.65);
+                    v.peak_r = flush_denormal(v.peak_r * 0.65);
                 }
-                v.peak_l *= 0.65;
-                v.peak_r *= 0.65;
+                let _ = self.telemetry_tx.try_send(TelemetryEvent::Snapshot {
+                    bus: self.bus,
+                    voices: snapshot,
+                });
             }
-            let _ = self.telemetry_tx.try_send(TelemetryEvent::Snapshot {
-                bus: self.bus,
-                voices: snapshot,
-            });
         }
     }
 
@@ -578,6 +583,15 @@ fn read_interpolated(clip: &DecodedClip, pos_frames: f64, clip_frames: usize) ->
     let l = clip.samples_l[i0] * (1.0 - frac) + clip.samples_l[i1] * frac;
     let r = clip.samples_r[i0] * (1.0 - frac) + clip.samples_r[i1] * frac;
     (l, r)
+}
+
+#[inline]
+fn flush_denormal(x: f32) -> f32 {
+    if x.abs() < 1e-5 {
+        0.0
+    } else {
+        x
+    }
 }
 
 #[inline]

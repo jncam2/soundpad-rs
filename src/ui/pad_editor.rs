@@ -90,6 +90,22 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
     let clip_duration_ms = clip.as_ref().map(|c| c.duration_ms).unwrap_or(0.0);
     let preview_voice_key = "__editor_preview";
     let preview_tel = app.audio.active_voices.get(preview_voice_key).cloned();
+    // Also detect if this exact pad or playlist item is currently playing LIVE!
+    let live_tel = match editor.target {
+        EditorTarget::Pad { page, slot } => app
+            .audio
+            .active_voices
+            .get(&SoundPadApp::pad_voice_key(page, slot))
+            .cloned(),
+        EditorTarget::PlaylistItem { playlist, index } => {
+            if app.playlist_playing[playlist] == Some(index) {
+                app.active_playlist_telemetry(playlist)
+            } else {
+                None
+            }
+        }
+    };
+    let active_playhead_tel = preview_tel.clone().or(live_tel);
 
     let mut save_and_close = false;
     let mut cancel_and_close = false;
@@ -101,13 +117,20 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
     let title = format!("SoundPad RS — Editor de Onda: {}", editor.pad.display_title());
     let viewport_id = egui::ViewportId::from_hash_of("pad_editor_viewport");
+    let size = [960.0, 640.0];
+    let init_pos = app.popup_initial_pos(ctx, "pad_editor", size);
     let builder = egui::ViewportBuilder::default()
         .with_title(title)
         .with_icon(theme::app_icon())
-        .with_inner_size([960.0, 640.0])
+        .with_position(init_pos)
+        .with_inner_size(size)
         .with_min_inner_size([780.0, 540.0]);
 
+    let mut new_pos: Option<[f32; 2]> = None;
     ctx.show_viewport_immediate(viewport_id, builder, |vp_ctx, _class| {
+        if let Some(r) = vp_ctx.input(|i| i.viewport().outer_rect) {
+            new_pos = Some([r.left(), r.top()]);
+        }
         if vp_ctx.input(|i| i.viewport().close_requested()) {
             cancel_and_close = true;
         }
@@ -166,7 +189,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
             if let Some(clip_ref) = &clip {
                 let (clicked_pos_ms, changed_trim) =
-                    draw_stereo_waveform(ui, &mut editor, clip_ref, preview_tel.as_ref());
+                    draw_stereo_waveform(ui, &mut editor, clip_ref, active_playhead_tel.as_ref());
                 if changed_trim {
                     editor.sync_time_strings(clip_duration_ms);
                 }
@@ -717,8 +740,17 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
             });
     });
 
+    if let Some(p) = new_pos {
+        app.remember_popup_pos("pad_editor", p);
+    }
+
     if live_params_changed {
         app.audio.update_live_params(preview_voice_key, &editor.pad);
+        // Also update live playing pad/playlist voice in real time!
+        if let EditorTarget::Pad { page, slot } = editor.target {
+            app.audio
+                .update_live_params(&SoundPadApp::pad_voice_key(page, slot), &editor.pad);
+        }
     }
 
     if stop_preview {
@@ -762,6 +794,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
 
     if save_and_close {
         app.audio.stop_voice(preview_voice_key, Some(20.0));
+        app.config.save();
         editor.pad.hotkey = if editor.hotkey_key.is_empty() {
             None
         } else {
@@ -775,6 +808,7 @@ pub fn show_pad_editor_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
         app.apply_edited_pad(editor.target, editor.pad);
     } else if cancel_and_close {
         app.audio.stop_voice(preview_voice_key, Some(20.0));
+        app.config.save();
     } else {
         app.pad_editor = Some(editor);
     }
@@ -888,13 +922,30 @@ fn draw_stereo_waveform(
         painter.text(handle.center(), egui::Align2::CENTER_CENTER, "E", egui::FontId::proportional(10.0), Color32::BLACK);
     }
 
-    // Live Playhead line during preview
+    // Live Playhead cursor during preview OR live pad/playlist playback!
     if let Some(tel) = preview_tel {
         let px = frac_to_x((tel.position_ms / duration_ms).clamp(0.0, 1.0));
         if px >= rect.left() && px <= rect.right() {
+            let cursor_col = if tel.group == crate::audio::mixer::VoiceGroup::Preview {
+                theme::ACCENT_RED
+            } else {
+                theme::ACCENT_EMERALD
+            };
             painter.line_segment(
                 [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
-                Stroke::new(2.0_f32, theme::ACCENT_RED),
+                Stroke::new(2.2_f32, cursor_col),
+            );
+            // Crisp live position pill right next to the moving playhead!
+            let pos_txt = format_time_ms(tel.position_ms);
+            let pill_x = (px + 6.0).min(rect.right() - 86.0).max(rect.left() + 4.0);
+            let pill_r = Rect::from_min_size(Pos2::new(pill_x, rect.top() + 4.0), Vec2::new(80.0, 16.0));
+            painter.rect_filled(pill_r, CornerRadius::same(3), cursor_col);
+            painter.text(
+                pill_r.center(),
+                egui::Align2::CENTER_CENTER,
+                pos_txt,
+                egui::FontId::proportional(10.5),
+                Color32::BLACK,
             );
         }
     }

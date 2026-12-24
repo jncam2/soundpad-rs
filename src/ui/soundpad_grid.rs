@@ -142,8 +142,9 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                                         theme::BG_CARD
                                     }),
                                 );
-                                if resp.clicked() {
+                                if resp.clicked() && app.current_page != idx {
                                     app.current_page = idx;
+                                    app.trigger_view_fade();
                                 }
                                 if !app.live_lock && resp.double_clicked() {
                                     page_action = Some(PageBarAction::Rename(idx));
@@ -261,7 +262,7 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
                     )
                     .clicked()
                     {
-                        app.main_view = MainView::Playlists;
+                        app.switch_main_view(MainView::Playlists);
                     }
 
                     let hint = match app.edit_tool {
@@ -355,7 +356,7 @@ pub fn show_soundpad_view(app: &mut SoundPadApp, ui: &mut egui::Ui) {
             PadUiAction::PickAudioFile(p, s) => app.pick_audio_for_pad(p, s),
             PadUiAction::PickImageFile(p, s) => app.pick_image_for_pad(p, s),
             PadUiAction::DropFile(p, s, path) => app.assign_file_to_pad(p, s, path),
-            PadUiAction::PreviewCue(p, s) => app.preview_pad_in_monitor(p, s),
+            PadUiAction::PreviewCue(p, s) => app.toggle_preview_pad_in_monitor(p, s),
             PadUiAction::Clear(p, s) => app.clear_pad(p, s),
         }
     }
@@ -421,45 +422,70 @@ fn draw_single_pad(
     let accent = theme::rgb(pad.color);
     let radius = 10u8;
 
-    // 1. Background gradient (rich studio depth, zero protruding top bar!)
+    // Smooth 300ms hover & active fade animations!
+    let hover_t = ui.ctx().animate_bool_with_time(
+        egui::Id::new(("pad_hov", page_idx, slot)),
+        resp.hovered(),
+        theme::ANIM_FADE_SECS,
+    );
+    let play_t = ui.ctx().animate_bool_with_time(
+        egui::Id::new(("pad_play", page_idx, slot)),
+        is_playing,
+        theme::ANIM_FADE_SECS,
+    );
+
+    // 1. Background gradient (rich studio depth, smooth 300ms hover/play interpolation)
     if pad.is_empty() {
+        let base_top = theme::lerp_color(
+            Color32::from_rgb(25, 30, 42),
+            Color32::from_rgb(35, 43, 60),
+            hover_t,
+        );
+        let base_bot = theme::lerp_color(
+            Color32::from_rgb(18, 21, 30),
+            Color32::from_rgb(25, 31, 44),
+            hover_t,
+        );
         let (top_c, bot_c) = if is_drag_hover {
             (theme::rgba([59, 130, 246], 75), theme::rgba([6, 182, 212], 35))
-        } else if resp.hovered() {
-            (Color32::from_rgb(33, 40, 56), Color32::from_rgb(24, 29, 41))
         } else {
-            (Color32::from_rgb(25, 30, 42), Color32::from_rgb(18, 21, 30))
+            (base_top, base_bot)
         };
         theme::paint_rounded_gradient(&painter, rect, radius, top_c, bot_c);
     } else {
-        let top_mix = if is_playing {
-            theme::lerp_color(Color32::from_rgb(34, 42, 58), accent, 0.42 + 0.16 * pulse)
-        } else if is_paused {
-            theme::lerp_color(Color32::from_rgb(30, 36, 50), accent, 0.25)
-        } else if resp.hovered() {
-            theme::lerp_color(Color32::from_rgb(40, 49, 68), accent, 0.28)
+        let idle_top = theme::lerp_color(
+            theme::lerp_color(Color32::from_rgb(32, 39, 54), accent, 0.22),
+            theme::lerp_color(Color32::from_rgb(44, 54, 76), accent, 0.34),
+            hover_t,
+        );
+        let active_top =
+            theme::lerp_color(Color32::from_rgb(34, 42, 58), accent, 0.42 + 0.16 * pulse);
+        let top_mix = if is_paused {
+            theme::lerp_color(idle_top, accent, 0.18)
         } else {
-            theme::lerp_color(Color32::from_rgb(32, 39, 54), accent, 0.22)
+            theme::lerp_color(idle_top, active_top, play_t)
         };
-        let bot_mix = if is_playing {
-            theme::lerp_color(Color32::from_rgb(16, 20, 29), accent, 0.22 + 0.10 * pulse)
-        } else {
-            Color32::from_rgb(19, 23, 33)
-        };
+        let bot_mix = theme::lerp_color(
+            Color32::from_rgb(19, 23, 33),
+            theme::lerp_color(Color32::from_rgb(16, 20, 29), accent, 0.22 + 0.10 * pulse),
+            play_t,
+        );
         theme::paint_rounded_gradient(&painter, rect, radius, top_mix, bot_mix);
 
-        // Optional reference image inside the card with dark readability scrim
+        // Optional reference image: aspect-preserving centered cover (NEVER distorts!) with 300ms hover fade
         if let Some(img_raw) = &pad.image_path {
             let img_resolved = Project::resolve_path(app.project_path.as_deref(), img_raw);
             if let Some(tex) = app.pad_textures.get(&img_resolved) {
                 let img_rect = rect.shrink(2.0);
-                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                painter.image(tex.id(), img_rect, uv, Color32::from_white_alpha(115));
-                // Subtle dark overlay so centered text stays high-contrast
+                let uv = theme::cover_uv(tex.size_vec2(), img_rect);
+                let img_alpha = (115.0 + 40.0 * hover_t + 30.0 * play_t).clamp(0.0, 210.0) as u8;
+                painter.image(tex.id(), img_rect, uv, Color32::from_white_alpha(img_alpha));
+                // Dark readability scrim so white text & dark shadow pop cleanly
+                let scrim_alpha = (142.0 - 24.0 * hover_t).clamp(90.0, 160.0) as u8;
                 painter.rect_filled(
                     img_rect,
                     CornerRadius::same(radius.saturating_sub(2)),
-                    Color32::from_black_alpha(120),
+                    Color32::from_black_alpha(scrim_alpha),
                 );
             }
         }
@@ -472,9 +498,9 @@ fn draw_single_pad(
         painter.rect_filled(accent_bar, CornerRadius::same(2), accent);
     }
 
-    // 2. Soft blurred breathing glow around active playing pad!
-    if is_playing {
-        theme::paint_soft_pulse_glow(&halo_painter, rect, radius, pad.color, pulse);
+    // 2. Soft blurred breathing glow around active playing pad (300ms smooth fade in/out!)
+    if play_t > 0.01 {
+        theme::paint_soft_pulse_glow(&halo_painter, rect, radius, pad.color, pulse * play_t);
     }
 
     // 3. Live progress bar along bottom edge (inset cleanly)
@@ -562,19 +588,29 @@ fn draw_single_pad(
             },
         );
 
-        // CENTERED LARGE BOLD TITLE (editable font size!) + optional centered subtitle
+        // CENTERED LARGE BOLD TITLE (editable font size!) with genuine DARK shadow behind white text!
         let title = pad.display_title();
         let font_sz = pad.effective_font_size();
         let title_font = egui::FontId::new(font_sz, egui::FontFamily::Name("bold".into()));
         let wrap_w = (content_rect.width() - 6.0).max(40.0);
+        let shadow_galley = painter.layout(
+            title.clone(),
+            title_font.clone(),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 225),
+            wrap_w,
+        );
         let title_galley = painter.layout(title, title_font, Color32::WHITE, wrap_w);
 
         let sub_galley = if !pad.sub_name.is_empty() {
-            Some(painter.layout(
-                pad.sub_name.clone(),
-                egui::FontId::proportional((font_sz * 0.62).clamp(11.0, 15.0)),
-                theme::TEXT_SECONDARY,
-                wrap_w,
+            let sub_font = egui::FontId::proportional((font_sz * 0.62).clamp(11.0, 15.0));
+            Some((
+                painter.layout(
+                    pad.sub_name.clone(),
+                    sub_font.clone(),
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 200),
+                    wrap_w,
+                ),
+                painter.layout(pad.sub_name.clone(), sub_font, theme::TEXT_SECONDARY, wrap_w),
             ))
         } else {
             None
@@ -583,27 +619,28 @@ fn draw_single_pad(
         let total_text_h = title_galley.size().y
             + sub_galley
                 .as_ref()
-                .map(|g| g.size().y + 2.0)
+                .map(|(_, g)| g.size().y + 2.0)
                 .unwrap_or(0.0);
         let center_y = content_rect.center().y - total_text_h * 0.5;
 
-        // Paint centered with subtle dark drop-shadow for crisp readability
+        // Paint true dark drop shadow first, then crisp white text on top
         let title_pos = Pos2::new(
             content_rect.center().x - title_galley.size().x * 0.5,
             center_y,
         );
         painter.galley(
-            title_pos + Vec2::new(1.0, 1.5),
-            title_galley.clone(),
-            Color32::from_black_alpha(150),
+            title_pos + Vec2::new(1.5, 2.0),
+            shadow_galley,
+            Color32::BLACK,
         );
         painter.galley(title_pos, title_galley.clone(), Color32::WHITE);
 
-        if let Some(sg) = sub_galley {
+        if let Some((sub_sh, sg)) = sub_galley {
             let sub_pos = Pos2::new(
                 content_rect.center().x - sg.size().x * 0.5,
                 center_y + title_galley.size().y + 2.0,
             );
+            painter.galley(sub_pos + Vec2::new(1.0, 1.5), sub_sh, Color32::BLACK);
             painter.galley(sub_pos, sg, theme::TEXT_SECONDARY);
         }
 
@@ -674,17 +711,17 @@ fn draw_single_pad(
         );
     }
 
-    // Crisp outer border
+    // Crisp outer border with smooth 300ms hover/play blend
     let border_color = if is_drag_hover {
         theme::ACCENT_CYAN
     } else if is_selected_source {
         theme::ACCENT_AMBER
-    } else if is_playing {
-        theme::lerp_color(accent, Color32::WHITE, 0.35 * pulse)
-    } else if !pad.is_empty() && resp.hovered() {
-        accent.linear_multiply(0.85)
+    } else if !pad.is_empty() {
+        let idle_b = theme::lerp_color(theme::BORDER_SUBTLE, accent, 0.75 * hover_t);
+        let play_b = theme::lerp_color(accent, Color32::WHITE, 0.35 * pulse);
+        theme::lerp_color(idle_b, play_b, play_t)
     } else {
-        theme::BORDER_SUBTLE
+        theme::lerp_color(theme::BORDER_SUBTLE, theme::ACCENT_BLUE, 0.5 * hover_t)
     };
     let border_w = if is_playing || is_drag_hover || is_selected_source {
         2.0_f32
@@ -752,7 +789,13 @@ fn draw_single_pad(
                         ui.close_menu();
                     }
                 }
-                if ui.button("Pre-escuchar en Monitor (Cue)").clicked() {
+                let is_cue_this = app.is_pad_previewing_in_cue(page_idx, slot);
+                let cue_lbl = if is_cue_this {
+                    "Detener pre-escucha (CUE)"
+                } else {
+                    "Pre-escuchar en Monitor (CUE)"
+                };
+                if ui.button(cue_lbl).clicked() {
                     ctx_action = Some(PadUiAction::PreviewCue(page_idx, slot));
                     ui.close_menu();
                 }

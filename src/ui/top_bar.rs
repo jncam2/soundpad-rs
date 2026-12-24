@@ -25,26 +25,28 @@ pub fn show_top_bar(app: &mut SoundPadApp, ctx: &egui::Context) {
             );
 
             ui.horizontal_centered(|ui| {
-                // Settings button (vector gear icon)
-                if icons::icon_label_btn(
-                    ui,
-                    Icon::Gear,
-                    "Audio & MIDI",
-                    if app.settings_open {
-                        theme::ACCENT_BLUE
-                    } else {
-                        theme::BG_CARD
-                    },
-                    Color32::WHITE,
-                )
-                .clicked()
-                {
-                    app.settings_open = !app.settings_open;
-                    if app.settings_open {
-                        app.audio.refresh_devices();
-                        app.midi.refresh_ports();
+                // Settings button (disabled in Live Lock)
+                ui.add_enabled_ui(!app.live_lock, |ui| {
+                    if icons::icon_label_btn(
+                        ui,
+                        Icon::Gear,
+                        "Audio & MIDI",
+                        if app.settings_open {
+                            theme::ACCENT_BLUE
+                        } else {
+                            theme::BG_CARD
+                        },
+                        Color32::WHITE,
+                    )
+                    .clicked()
+                    {
+                        app.settings_open = !app.settings_open;
+                        if app.settings_open {
+                            app.audio.refresh_devices();
+                            app.midi.refresh_ports();
+                        }
                     }
-                }
+                });
 
                 // Folder sidebar toggle
                 if icons::icon_label_btn(
@@ -186,40 +188,61 @@ pub fn show_top_bar(app: &mut SoundPadApp, ctx: &egui::Context) {
 
                 // Right-aligned live controls
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Live Lock button
-                    let (lock_icon, lock_text, lock_bg, lock_fg) = if app.live_lock {
-                        (Icon::Lock, "LIVE LOCK", theme::ACCENT_RED, Color32::WHITE)
+                    // Live Lock button (crystal-clear purpose: locks ALL edits during live shows!)
+                    let (lock_icon, lock_text, lock_bg, lock_fg, lock_tip) = if app.live_lock {
+                        (
+                            Icon::Lock,
+                            "LIVE LOCK",
+                            theme::ACCENT_RED,
+                            Color32::WHITE,
+                            "Modo En Vivo activo: bloquea todas las ediciones, menús, borrado y ventanas de configuración. Clic para volver a editar.",
+                        )
                     } else {
                         (
                             Icon::Unlock,
-                            "Desbloqueado",
+                            "Edición Libre",
                             theme::BG_CARD,
                             theme::TEXT_SECONDARY,
+                            "Activar LIVE LOCK (Modo En Vivo) para bloquear toda edición y evitar clics accidentales durante un evento.",
                         )
                     };
                     if icons::icon_label_btn(ui, lock_icon, lock_text, lock_bg, lock_fg)
-                        .on_hover_text("Bloquea ediciones, borrado y cambios accidentales en vivo")
+                        .on_hover_text(lock_tip)
                         .clicked()
                     {
                         app.live_lock = !app.live_lock;
                         if app.live_lock {
                             app.edit_tool = crate::ui::app::EditTool::None;
+                            app.settings_open = false;
+                            app.pad_editor = None;
+                            app.sound_properties = None;
+                            app.playlist_props_modal = None;
                         }
                     }
 
                     ui.separator();
 
-                    // Live clock
+                    // Live clock in Roboto Condensed Bold
                     let now = Local::now().format("%H:%M:%S").to_string();
-                    ui.label(
-                        RichText::new(now)
-                            .size(14.5)
-                            .monospace()
-                            .strong()
-                            .color(theme::TEXT_PRIMARY),
-                    );
+                    ui.label(icons::bold_text(now, 15.0).color(theme::TEXT_PRIMARY));
 
                     ui.separator();
+
+                    // Quick 1-click Stop CUE button whenever a Cue preview is playing!
+                    if app.audio.active_voices.contains_key("__sidebar_preview") {
+                        if icons::icon_label_btn(
+                            ui,
+                            Icon::Stop,
+                            "Detener CUE",
+                            theme::ACCENT_CYAN,
+                            Color32::BLACK,
+                        )
+                        .on_hover_text("Detener la pre-escucha actual en Monitor (CUE)")
+                        .clicked()
+                        {
+                            app.stop_cue_preview();
+                        }
+                    }
 
                     // Playing count badge
                     let playing = app.audio.playing_count();
@@ -285,18 +308,25 @@ pub fn show_top_bar(app: &mut SoundPadApp, ctx: &egui::Context) {
             });
         });
 
-    // Native OS popup for New Project
+    // Native OS popup for New Project (smart monitor positioning + remembered pos)
     if let Some(mut name_buf) = app.new_project_name_input.clone() {
         let mut keep_open = true;
         let mut create_now = false;
         let vp_id = egui::ViewportId::from_hash_of("new_project_viewport");
+        let size = [380.0, 145.0];
+        let init_pos = app.popup_initial_pos(ctx, "new_project", size);
         let builder = egui::ViewportBuilder::default()
             .with_title("SoundPad RS — Nuevo Proyecto")
             .with_icon(theme::app_icon())
-            .with_inner_size([380.0, 145.0])
+            .with_position(init_pos)
+            .with_inner_size(size)
             .with_resizable(false);
 
+        let mut new_pos: Option<[f32; 2]> = None;
         ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
+            if let Some(r) = vp_ctx.input(|i| i.viewport().outer_rect) {
+                new_pos = Some([r.left(), r.top()]);
+            }
             if vp_ctx.input(|i| i.viewport().close_requested()) {
                 keep_open = false;
             }
@@ -334,6 +364,9 @@ pub fn show_top_bar(app: &mut SoundPadApp, ctx: &egui::Context) {
                 });
         });
 
+        if let Some(p) = new_pos {
+            app.remember_popup_pos("new_project", p);
+        }
         if create_now {
             let clean = name_buf.trim().to_string();
             let final_name = if clean.is_empty() {

@@ -1,4 +1,3 @@
-use crate::audio::mixer::BusId;
 use crate::control::hotkeys::AVAILABLE_HOTKEY_KEYS;
 use crate::model::pad::HotkeyBinding;
 use crate::ui::app::SoundPadApp;
@@ -18,13 +17,20 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
     let mut toggle_record = false;
 
     let viewport_id = egui::ViewportId::from_hash_of("settings_viewport");
+    let size = [660.0, 580.0];
+    let init_pos = app.popup_initial_pos(ctx, "settings", size);
     let builder = egui::ViewportBuilder::default()
         .with_title("SoundPad RS — Configuración de Audio, Entradas/Salidas, MIDI y Atajos")
         .with_icon(theme::app_icon())
-        .with_inner_size([660.0, 600.0])
+        .with_position(init_pos)
+        .with_inner_size(size)
         .with_min_inner_size([560.0, 480.0]);
 
+    let mut new_pos: Option<[f32; 2]> = None;
     ctx.show_viewport_immediate(viewport_id, builder, |vp_ctx, _class| {
+        if let Some(r) = vp_ctx.input(|i| i.viewport().outer_rect) {
+            new_pos = Some([r.left(), r.top()]);
+        }
         if vp_ctx.input(|i| i.viewport().close_requested()) {
             open = false;
         }
@@ -110,21 +116,6 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 if let Some(err) = &app.audio.last_error {
                     ui.label(RichText::new(format!("Error: {}", err)).color(theme::ACCENT_RED));
                 }
-
-                // Active Bus status summary
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    for bus in BusId::ALL {
-                        if let Some(dev) = app.audio.bus_device_name(bus) {
-                            theme::badge(
-                                ui,
-                                &format!("{}: {}", bus.label(), dev),
-                                theme::BG_DARK,
-                                theme::ACCENT_EMERALD,
-                            );
-                        }
-                    }
-                });
 
                 ui.add_space(10.0);
                 ui.separator();
@@ -312,6 +303,12 @@ pub fn show_settings_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
         });
     });
 
+    if let Some(p) = new_pos {
+        app.remember_popup_pos("settings", p);
+    }
+    if !open && app.settings_open {
+        app.config.save();
+    }
     app.settings_open = open;
 
     if apply_audio {

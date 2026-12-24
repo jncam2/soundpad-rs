@@ -78,6 +78,7 @@ pub struct SoundPadApp {
     pub browser_search: String,
     pub dragged_file: Option<PathBuf>,
     pub sidebar_preview_path: Option<PathBuf>,
+    pub cue_preview_pad: Option<(usize, usize)>,
     pub pending_sidebar_preview: Option<PathBuf>,
 
     pub pad_editor: Option<PadEditorState>,
@@ -87,6 +88,8 @@ pub struct SoundPadApp {
     pub new_project_name_input: Option<String>,
     pub page_rename_modal: Option<(usize, String)>,
     pub pad_textures: HashMap<PathBuf, egui::TextureHandle>,
+    pub is_fullscreen: bool,
+    pub view_fade_start: Option<Instant>,
     pub toast: Option<(String, Instant)>,
 }
 
@@ -140,6 +143,7 @@ impl SoundPadApp {
             browser_search: String::new(),
             dragged_file: None,
             sidebar_preview_path: None,
+            cue_preview_pad: None,
             pending_sidebar_preview: None,
             pad_editor: None,
             sound_properties: None,
@@ -148,6 +152,8 @@ impl SoundPadApp {
             new_project_name_input: None,
             page_rename_modal: None,
             pad_textures: HashMap::new(),
+            is_fullscreen: false,
+            view_fade_start: None,
             toast: None,
         }
     }
@@ -158,7 +164,7 @@ impl SoundPadApp {
         }
         if let Ok(bytes) = std::fs::read(path) {
             if let Ok(img) = image::load_from_memory(&bytes) {
-                let thumb = img.thumbnail(360, 240).to_rgba8();
+                let thumb = img.thumbnail(640, 480).to_rgba8();
                 let size = [thumb.width() as usize, thumb.height() as usize];
                 let color_img = egui::ColorImage::from_rgba_unmultiplied(size, thumb.as_raw());
                 let tex = ctx.load_texture(
@@ -169,6 +175,31 @@ impl SoundPadApp {
                 self.pad_textures.insert(path.to_path_buf(), tex);
             }
         }
+    }
+
+    pub fn trigger_view_fade(&mut self) {
+        self.view_fade_start = Some(Instant::now());
+    }
+
+    pub fn switch_main_view(&mut self, view: MainView) {
+        if self.main_view != view {
+            self.main_view = view;
+            self.trigger_view_fade();
+        }
+    }
+
+    pub fn popup_initial_pos(
+        &self,
+        ctx: &egui::Context,
+        key: &str,
+        size: [f32; 2],
+    ) -> egui::Pos2 {
+        let saved = self.config.popup_positions.get(key).copied();
+        theme::compute_safe_popup_pos(ctx, saved, size)
+    }
+
+    pub fn remember_popup_pos(&mut self, key: &str, pos: [f32; 2]) {
+        self.config.popup_positions.insert(key.to_string(), pos);
     }
 
     pub fn pick_image_for_pad(&mut self, page: usize, slot: usize) {
@@ -470,8 +501,29 @@ impl SoundPadApp {
         }
     }
 
-    pub fn preview_pad_in_monitor(&mut self, page: usize, slot: usize) {
-        let Some(pad) = self.project.pages.get(page).and_then(|p| p.pads.get(slot)) else {
+    pub fn is_pad_previewing_in_cue(&self, page: usize, slot: usize) -> bool {
+        self.cue_preview_pad == Some((page, slot))
+            && self.audio.active_voices.contains_key("__sidebar_preview")
+    }
+
+    pub fn stop_cue_preview(&mut self) {
+        self.audio.stop_voice("__sidebar_preview", Some(30.0));
+        self.cue_preview_pad = None;
+        self.sidebar_preview_path = None;
+    }
+
+    pub fn toggle_preview_pad_in_monitor(&mut self, page: usize, slot: usize) {
+        if self.is_pad_previewing_in_cue(page, slot) {
+            self.stop_cue_preview();
+            return;
+        }
+        let Some(pad) = self
+            .project
+            .pages
+            .get(page)
+            .and_then(|p| p.pads.get(slot))
+            .cloned()
+        else {
             return;
         };
         let Some(raw) = &pad.audio_path else {
@@ -480,7 +532,9 @@ impl SoundPadApp {
         let resolved = Project::resolve_path(self.project_path.as_deref(), raw);
         if let Some(clip) = self.clips.get_ready(&resolved) {
             self.audio
-                .preview_clip("__sidebar_preview", pad, clip, None, OutputRouting::Monitor);
+                .preview_clip("__sidebar_preview", &pad, clip, None, OutputRouting::Monitor);
+            self.cue_preview_pad = Some((page, slot));
+            self.sidebar_preview_path = None;
         }
     }
 
@@ -727,7 +781,7 @@ impl SoundPadApp {
             Some(self.project.playlists[pl_idx].routing)
         };
         let key = self.playlist_voice_key(pl_idx);
-        self.audio.trigger_pad(
+        let started = self.audio.trigger_pad(
             &key,
             VoiceGroup::Playlist(pl_idx),
             &play_cfg,
@@ -736,6 +790,10 @@ impl SoundPadApp {
             override_routing,
             fade_in_override,
         );
+        if started && self.project.playlists[pl_idx].stop_pads_on_play {
+            // Stops active pads using each pad's own Release (respecting SOLO SAFE!)
+            self.audio.stop_non_solo_safe("");
+        }
         self.playlist_cursors[pl_idx] = idx;
         self.playlist_playing[pl_idx] = Some(idx);
         self.playlist_xfade_fired[pl_idx] = false;
@@ -886,6 +944,10 @@ impl SoundPadApp {
         }
 
         for (finished_key, group, natural_end) in finished {
+            if finished_key == "__sidebar_preview" {
+                self.cue_preview_pad = None;
+                self.sidebar_preview_path = None;
+            }
             if let VoiceGroup::Playlist(pl_idx) = group {
                 // Only advance if the finished voice is the CURRENT active slot (not an outgoing crossfade!)
                 if !natural_end || finished_key != self.playlist_voice_key(pl_idx) {
@@ -995,12 +1057,28 @@ impl eframe::App for SoundPadApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_background_events();
 
-        // Keyboard shortcuts when app is focused (Ctrl+S to save, Esc to cancel edit mode)
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) {
+        // Sync fullscreen state with OS viewport
+        if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
+            self.is_fullscreen = fs;
+        }
+
+        // F11 toggles fullscreen; ESC exits fullscreen (or cancels Edit Mode)
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.is_fullscreen = !self.is_fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
+        }
+
+        // Keyboard shortcuts when app is focused (Ctrl+S to save, Esc to exit fullscreen / edit mode)
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) && !self.live_lock {
             self.save_project(false);
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.pad_editor.is_none() {
-            self.edit_tool = EditTool::None;
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.is_fullscreen {
+                self.is_fullscreen = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else if self.pad_editor.is_none() {
+                self.edit_tool = EditTool::None;
+            }
         }
 
         // OS-level drag & drop from Windows Explorer
@@ -1032,9 +1110,27 @@ impl eframe::App for SoundPadApp {
                     .fill(theme::BG_DARK)
                     .inner_margin(egui::Margin::same(10)),
             )
-            .show(ctx, |ui| match self.main_view {
-                MainView::SoundPad => show_soundpad_view(self, ui),
-                MainView::Playlists => show_playlists_full_view(self, ui),
+            .show(ctx, |ui| {
+                let panel_rect = ui.max_rect();
+                match self.main_view {
+                    MainView::SoundPad => show_soundpad_view(self, ui),
+                    MainView::Playlists => show_playlists_full_view(self, ui),
+                }
+                // Smooth 300ms transition fade when switching pages or views
+                if let Some(start) = self.view_fade_start {
+                    let elapsed = start.elapsed().as_secs_f32();
+                    if elapsed < theme::ANIM_FADE_SECS {
+                        let alpha = ((1.0 - elapsed / theme::ANIM_FADE_SECS) * 145.0) as u8;
+                        ui.painter().rect_filled(
+                            panel_rect,
+                            CornerRadius::ZERO,
+                            Color32::from_rgba_unmultiplied(13, 16, 23, alpha),
+                        );
+                        ctx.request_repaint();
+                    } else {
+                        self.view_fade_start = None;
+                    }
+                }
             });
 
         // Native OS Popup Windows
@@ -1052,13 +1148,20 @@ impl eframe::App for SoundPadApp {
             let can_delete = self.project.pages.len() > 1;
 
             let vp_id = egui::ViewportId::from_hash_of("page_rename_viewport");
+            let size = [390.0, 165.0];
+            let init_pos = self.popup_initial_pos(ctx, "page_rename", size);
             let builder = egui::ViewportBuilder::default()
                 .with_title("SoundPad RS — Editar Página")
                 .with_icon(theme::app_icon())
-                .with_inner_size([390.0, 165.0])
+                .with_position(init_pos)
+                .with_inner_size(size)
                 .with_resizable(false);
 
+            let mut new_pos: Option<[f32; 2]> = None;
             ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
+                if let Some(r) = vp_ctx.input(|i| i.viewport().outer_rect) {
+                    new_pos = Some([r.left(), r.top()]);
+                }
                 if vp_ctx.input(|i| i.viewport().close_requested()) {
                     keep = false;
                 }
@@ -1110,6 +1213,10 @@ impl eframe::App for SoundPadApp {
                         });
                     });
             });
+
+            if let Some(p) = new_pos {
+                self.remember_popup_pos("page_rename", p);
+            }
 
             if save {
                 let clean = name_buf.trim().to_string();
@@ -1188,15 +1295,19 @@ impl eframe::App for SoundPadApp {
             }
         }
 
-        // Keep smooth 60 FPS refresh while audio is playing or meters/clock need updates
-        let interval = if !self.audio.active_voices.is_empty()
+        // Keep crisp 60 FPS refresh while audio, meters, animations, or popups are active
+        let (ml, mr) = self.audio.bus_meters(crate::audio::mixer::BusId::Main);
+        let (cl, cr) = self.audio.bus_meters(crate::audio::mixer::BusId::Monitor);
+        let meters_moving = ml > 1e-4 || mr > 1e-4 || cl > 1e-4 || cr > 1e-4;
+        if !self.audio.active_voices.is_empty()
+            || meters_moving
             || self.audio.recorder.device_name.is_some()
             || self.pad_editor.is_some()
+            || self.view_fade_start.is_some()
         {
-            Duration::from_millis(16)
+            ctx.request_repaint_after(Duration::from_millis(16));
         } else {
-            Duration::from_millis(120)
-        };
-        ctx.request_repaint_after(interval);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 }

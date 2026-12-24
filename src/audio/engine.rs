@@ -35,7 +35,8 @@ pub struct AudioEngine {
 
 impl AudioEngine {
     pub fn new(cfg: &AudioDeviceConfig) -> Self {
-        let (telemetry_tx, telemetry_rx) = unbounded();
+        // Bounded telemetry channel prevents backlog spikes if UI pauses/minimizes!
+        let (telemetry_tx, telemetry_rx) = bounded(96);
         let mut engine = Self {
             buses: HashMap::new(),
             custom_buses: HashMap::new(),
@@ -533,6 +534,7 @@ impl AudioEngine {
     pub fn poll_telemetry(&mut self) -> Vec<(String, VoiceGroup, bool)> {
         let mut finished = Vec::new();
         let mut bus_snapshots: HashMap<BusId, Vec<VoiceTelemetry>> = HashMap::new();
+        let mut finished_keys: Vec<String> = Vec::new();
 
         while let Ok(ev) = self.telemetry_rx.try_recv() {
             match ev {
@@ -544,21 +546,22 @@ impl AudioEngine {
                     group,
                     natural_end,
                 } => {
-                    self.active_voices.remove(&voice_key);
+                    finished_keys.push(voice_key.clone());
                     finished.push((voice_key, group, natural_end));
                 }
             }
         }
 
         if !bus_snapshots.is_empty() {
-            // Merge latest snapshots from each reporting bus
             for (_bus, list) in bus_snapshots {
                 for vt in list {
                     self.active_voices.insert(vt.voice_key.clone(), vt);
                 }
             }
-            // Remove entries that are no longer reported on any bus when a snapshot is empty
-            // (handled cleanly by VoiceFinished events above)
+        }
+        // Always apply VoiceFinished AFTER snapshots so no stale snapshot resurrects a finished voice!
+        for k in finished_keys {
+            self.active_voices.remove(&k);
         }
 
         finished

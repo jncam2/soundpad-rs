@@ -59,6 +59,9 @@ pub struct Playlist {
     pub crossfade_enabled: bool,
     #[serde(default = "default_crossfade_ms")]
     pub crossfade_ms: f32,
+    /// When true, starting a track in this playlist stops active non-SOLO-SAFE pads with their Release.
+    #[serde(default)]
+    pub stop_pads_on_play: bool,
 }
 
 impl Playlist {
@@ -71,6 +74,7 @@ impl Playlist {
             volume_db: 0.0,
             crossfade_enabled: false,
             crossfade_ms: default_crossfade_ms(),
+            stop_pads_on_play: false,
         }
     }
 

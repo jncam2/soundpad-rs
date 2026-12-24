@@ -55,13 +55,20 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
         "Sound Properties"
     };
     let viewport_id = egui::ViewportId::from_hash_of("sound_properties_viewport");
+    let size = [880.0, 640.0];
+    let init_pos = app.popup_initial_pos(ctx, "sound_properties", size);
     let builder = egui::ViewportBuilder::default()
         .with_title(format!("{} — {}", kind_lbl, state.pad.display_title()))
         .with_icon(theme::app_icon())
-        .with_inner_size([880.0, 640.0])
+        .with_position(init_pos)
+        .with_inner_size(size)
         .with_min_inner_size([740.0, 540.0]);
 
+    let mut new_pos: Option<[f32; 2]> = None;
     ctx.show_viewport_immediate(viewport_id, builder, |vp_ctx, _class| {
+        if let Some(r) = vp_ctx.input(|i| i.viewport().outer_rect) {
+            new_pos = Some([r.left(), r.top()]);
+        }
         if vp_ctx.input(|i| i.viewport().close_requested()) {
             cancel_clicked = true;
         }
@@ -679,11 +686,16 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
             });
     });
 
+    if let Some(p) = new_pos {
+        app.remember_popup_pos("sound_properties", p);
+    }
+
     if refresh_audio_devices {
         app.audio.refresh_devices();
     }
 
     if save_clicked {
+        app.config.save();
         match state.origin {
             PropertiesOrigin::FromPadEditor { .. } => {
                 if let Some(ed) = &mut app.pad_editor {
@@ -694,7 +706,9 @@ pub fn show_sound_properties_modal(app: &mut SoundPadApp, ctx: &egui::Context) {
                 app.apply_edited_pad(target, state.pad);
             }
         }
-    } else if !cancel_clicked {
+    } else if cancel_clicked {
+        app.config.save();
+    } else {
         app.sound_properties = Some(state);
     }
 }

@@ -1,5 +1,6 @@
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -45,6 +46,16 @@ pub struct AppConfig {
     pub show_time_caption: bool,
     pub show_meter_caption: bool,
     pub global_hotkeys_enabled: bool,
+    /// Last known screen position `[x, y]` for each native popup window.
+    #[serde(default)]
+    pub popup_positions: HashMap<String, [f32; 2]>,
+    /// Resizable split ratio (0.22..0.78) between Playlist 1 and Playlist 2.
+    #[serde(default = "default_split_ratio")]
+    pub playlist_split_ratio: f32,
+}
+
+fn default_split_ratio() -> f32 {
+    0.5
 }
 
 impl Default for AppConfig {
@@ -59,6 +70,8 @@ impl Default for AppConfig {
             show_time_caption: true,
             show_meter_caption: true,
             global_hotkeys_enabled: true,
+            popup_positions: HashMap::new(),
+            playlist_split_ratio: 0.5,
         }
     }
 }

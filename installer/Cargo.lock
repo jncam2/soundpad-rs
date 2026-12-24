@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "soundpad-rs-setup"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",

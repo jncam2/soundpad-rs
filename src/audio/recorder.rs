@@ -142,7 +142,12 @@ impl InputRecorder {
                 }
             }
             let (old_l, old_r) = meters.load();
-            meters.store(pl.max(old_l * 0.8), pr.max(old_r * 0.8));
+            let nl = pl.max(old_l * 0.8);
+            let nr = pr.max(old_r * 0.8);
+            meters.store(
+                if nl < 1e-5 { 0.0 } else { nl },
+                if nr < 1e-5 { 0.0 } else { nr },
+            );
         };
 
         let err_fn = |err| log::error!("Input stream error: {}", err);

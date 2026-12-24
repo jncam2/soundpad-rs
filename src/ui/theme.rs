@@ -3,7 +3,6 @@ use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2};
 pub const BG_DARK: Color32 = Color32::from_rgb(13, 16, 23);
 pub const BG_PANEL: Color32 = Color32::from_rgb(20, 24, 34);
 pub const BG_CARD: Color32 = Color32::from_rgb(29, 35, 48);
-pub const BG_CARD_EMPTY: Color32 = Color32::from_rgb(22, 26, 37);
 pub const BG_ELEVATED: Color32 = Color32::from_rgb(38, 46, 63);
 pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(50, 59, 78);
 
@@ -44,6 +43,12 @@ pub fn apply_studio_theme(ctx: &egui::Context) {
     fonts
         .families
         .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "roboto_condensed".to_owned());
+    // Also use Roboto Condensed for Monospace so ALL time/clock displays render in Roboto Condensed!
+    fonts
+        .families
+        .entry(egui::FontFamily::Monospace)
         .or_default()
         .insert(0, "roboto_condensed".to_owned());
     fonts
@@ -282,6 +287,66 @@ fn vu_scale(amp: f32) -> f32 {
     }
     let db = 20.0 * amp.log10();
     ((db + 54.0) / 54.0).clamp(0.0, 1.0)
+}
+
+/// Compute an aspect-preserving centered UV crop (`object-fit: cover`) so pad reference images never stretch.
+pub fn cover_uv(tex_size: Vec2, target_rect: Rect) -> Rect {
+    let tex_ar = (tex_size.x / tex_size.y.max(1.0)).max(0.01);
+    let rect_ar = (target_rect.width() / target_rect.height().max(1.0)).max(0.01);
+    if tex_ar > rect_ar {
+        let w = (rect_ar / tex_ar).clamp(0.01, 1.0);
+        let x0 = (1.0 - w) * 0.5;
+        Rect::from_min_max(Pos2::new(x0, 0.0), Pos2::new(x0 + w, 1.0))
+    } else {
+        let h = (tex_ar / rect_ar).clamp(0.01, 1.0);
+        let y0 = (1.0 - h) * 0.5;
+        Rect::from_min_max(Pos2::new(0.0, y0), Pos2::new(1.0, y0 + h))
+    }
+}
+
+/// Standard 300ms animation duration used across hover/transition fades.
+pub const ANIM_FADE_SECS: f32 = 0.30;
+
+/// Compute a safe screen position for a native OS popup window:
+/// - Prefers the saved position if it's still near the current main window/monitor.
+/// - Otherwise centers on the main window's current screen.
+/// - Falls back safely to the primary monitor `[100, 80]` if out of bounds or unknown.
+pub fn compute_safe_popup_pos(
+    main_ctx: &egui::Context,
+    saved: Option<[f32; 2]>,
+    popup_size: [f32; 2],
+) -> Pos2 {
+    let (main_rect, monitor_size) = main_ctx.input(|i| {
+        let vp = i.viewport();
+        (vp.outer_rect, vp.monitor_size)
+    });
+
+    if let Some([sx, sy]) = saved {
+        // Keep saved position only if it is safely inside reachable desktop coordinates
+        // and within 1.5x monitor reach of the current main window (protects against unplugged monitors).
+        let near_main = if let Some(mr) = main_rect {
+            let max_reach_x = monitor_size.map(|m| m.x * 1.4).unwrap_or(2560.0);
+            let max_reach_y = monitor_size.map(|m| m.y * 1.2).unwrap_or(1440.0);
+            (sx - mr.left()).abs() < max_reach_x
+                && (sy - mr.top()).abs() < max_reach_y
+                && sy >= -20.0
+        } else {
+            sx >= 0.0 && sy >= 0.0 && sx < 3200.0 && sy < 1800.0
+        };
+        if near_main {
+            return Pos2::new(sx, sy.max(20.0));
+        }
+    }
+
+    // Center on the same screen where the main app window currently lives
+    if let Some(mr) = main_rect {
+        let cx = mr.center().x - popup_size[0] * 0.5;
+        let cy = mr.center().y - popup_size[1] * 0.5;
+        return Pos2::new(cx, cy.max(24.0));
+    }
+
+    // Fallback safely to primary screen
+    Pos2::new(100.0, 80.0)
 }
 
 pub fn badge(ui: &mut egui::Ui, text: &str, bg: Color32, fg: Color32) {

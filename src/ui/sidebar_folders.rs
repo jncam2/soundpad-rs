@@ -42,17 +42,18 @@ pub fn show_folder_sidebar(app: &mut SoundPadApp, ctx: &egui::Context) {
                         app.config.save();
                     }
 
-                    if icons::icon_label_btn(
-                        ui,
-                        Icon::Plus,
-                        "Anclar",
-                        theme::ACCENT_BLUE,
-                        Color32::WHITE,
-                    )
-                    .on_hover_text(
-                        "Ancla una carpeta local de audios para buscar, pre-escuchar y arrastrar directo a cualquier pad o playlist",
-                    )
-                    .clicked()
+                    if !app.live_lock
+                        && icons::icon_label_btn(
+                            ui,
+                            Icon::Plus,
+                            "Anclar",
+                            theme::ACCENT_BLUE,
+                            Color32::WHITE,
+                        )
+                        .on_hover_text(
+                            "Ancla una carpeta local de audios para buscar, pre-escuchar y arrastrar directo a cualquier pad o playlist",
+                        )
+                        .clicked()
                     {
                         if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                             app.config.pin_folder(folder.clone());
@@ -105,15 +106,16 @@ pub fn show_folder_sidebar(app: &mut SoundPadApp, ctx: &egui::Context) {
                             app.refresh_browser_entries();
                         }
 
-                        if icons::icon_btn(
-                            ui,
-                            Icon::Close,
-                            Vec2::splat(22.0),
-                            theme::BG_DARK,
-                            theme::TEXT_MUTED,
-                            "Desanclar carpeta",
-                        )
-                        .clicked()
+                        if !app.live_lock
+                            && icons::icon_btn(
+                                ui,
+                                Icon::Close,
+                                Vec2::splat(22.0),
+                                theme::BG_DARK,
+                                theme::TEXT_MUTED,
+                                "Desanclar carpeta",
+                            )
+                            .clicked()
                         {
                             unpin_target = Some(folder.clone());
                         }
