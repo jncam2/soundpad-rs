@@ -1,67 +1,83 @@
 # SoundPad RS
 
-Estación de audio broadcast **100% Rust nativo** enfocada en botonera **SoundPad** de disparo instantáneo (0 ms), **Editor de Onda estéreo** con pitch de calidad de estudio, **Doble Playlist simultánea** e **Integración bidireccional con Streamer.bot**.
+A **100% native Rust** broadcast audio workstation focused on an instant-trigger (**0 ms**) **SoundPad** cartwall, a **HD Stereo Waveform Editor** with studio-grade pitch shifting, **Dual Simultaneous Playlists**, and bidirectional **Streamer.bot** integration.
 
-Diseñada por **jncam2** para streams, radio, podcasts y eventos en vivo — ultra liviana en RAM, sin runtimes externos y multiplataforma (**Windows**, **Linux** y **macOS**).
+Built by **jncam2** for live streams, radio, podcasts, and live events — ultra-light on RAM, zero external runtime dependencies, and cross-platform (**Windows**, **Linux**, and **macOS**).
 
 ---
 
-## Características Principales (v0.2.0)
+## Key Features (v0.2.0)
 
-* **Botonera SoundPad de Baja Latencia:**
-  * Grilla adaptable (`4×4`, `5×4`, `4×3`), páginas ilimitadas editables, `Copy / Move / Delete` con animaciones fluidas de 300 ms (mover un pad en reproducción traslada la voz activa sin cortar el audio).
-  * Imágenes de referencia centradas sin deformación, tamaño de texto configurable, vúmetros estéreo L/R en vivo, **Encadenamiento automático ("A continuación")** a otro Pad o Playlist para pads sin Loop, **Temporizador por hora del reloj**, `SOLO MODE` / `SOLO SAFE` y candado **`LIVE LOCK`**.
-* **Editor Unificado con Pestañas (`Edición de Onda` + `Propiedades del Sonido`):**
-  * Forma de onda estéreo HD (4096+ puntos), zoom hasta `60×`, marcadores arrastrables `[S]` Start Point, `[P]` Start Position (sin recortar Loop) y `[E]` End Point, cursor de reproducción en vivo, `Normalize (-0.5 dB)`, `Fade In/Out`, **Pitch Shift espectral (Signalsmith Stretch)** sin alterar la velocidad, y velocidad/duración independiente.
-  * Atajos `Enter` (Aceptar) y `ESC` (Cancelar).
-* **Doble Playlist Simultánea (0-RAM estilo Spotify):**
-  * Lectura instantánea de duraciones solo por cabeceras (0 MB de RAM de audio) + duración total de la playlist.
-  * Reproducción bajo demanda con liberación automática de pistas pasadas para priorizar la RAM en SoundPad.
-  * **Cross-Fade maestro** real, **Modo Aleatorio (Shuffle)** sin repeticiones, importación de **carpetas completas con barra de porcentaje**, selección múltiple con **`Shift` / `Ctrl`** (mover bloque y eliminar), botón **Vaciar lista**, y control con **teclas multimedia del teclado** (`Anterior`, `Play/Pausa`, `Stop`, `Siguiente`) cuando la ventana está enfocada.
-  * Panel lateral deslizable de Playlist en la vista SoundPad + monitor de **Pads en Reproducción** en el dock inferior de Playlists.
-* **Motor de Audio Multi-Salida y Vúmetros en Decibeles (`dB`):**
-  * Salidas simultáneas independientes (**Main / Aire**, **Monitor / Cue**, **Aux 1**, **Aux 2**) + salida de audio y par de canales (`Ch 1–8`) independiente por cada Pad o Playlist maestra.
-  * Vúmetros `MAIN` y `CUE` con lectura de ganancia y pico en `dB` y reinicio a `0.0 dB` con **doble clic**.
-  * Entrada de audio con monitoreo (*passthrough*) y grabación directa a WAV hacia un Pad.
-* **Gestión de Memoria RAM (Estándar / LRU / Híbrido Streaming):**
-  * En modo **Híbrido (Streaming)** las pistas cortas permanecen 100% en RAM y las pistas largas precargan solo una cabecera de 4 s (~0.75 MB) para disparo en 0 ms mientras leen el resto en segundo plano sin bloqueos (`OnceLock`) y liberan la memoria al terminar (**hasta 97% menos RAM**).
-* **Integración Bidireccional con Streamer.bot (100% Configurable):**
-  * **SoundPad RS → Streamer.bot (WebSocket):** Conecta con `ws://<host>:<puerto>/` (con autenticación SHA-256 opcional), carga tus Acciones y dispara acciones al iniciar o terminar cualquier Pad (enviando `%padName%`, `%page%`, `%slot%`, `%event%`).
-  * **Streamer.bot → SoundPad RS (API HTTP Local):** Controla pads, playlists y volumen desde la sub-acción **Fetch URL**:
-    * `GET /api/pad/{pagina}/{slot}/trigger` (ej. `/api/pad/1/1/trigger`)
-    * `GET /api/pad/{pagina}/{slot}/stop`
+* **Low-Latency SoundPad Cartwall:**
+  * Adaptive grid (`4×4`, `5×4`, `4×3`), unlimited editable pages, and `Copy / Move / Delete` with smooth 300 ms animations (moving an active pad seamlessly migrates live playback without cutting audio).
+  * Centered aspect-fit cover artwork, customizable text size, live stereo L/R VU meters, **Automatic Chaining ("Next Action")** to another Pad or Playlist for non-looping pads, **Wall-Clock Scheduler (Timer)**, `SOLO MODE` / `SOLO SAFE`, and **`LIVE LOCK`** safety switch.
+* **Unified Tabbed Editor (`Waveform Editor` + `Sound Properties`):**
+  * HD stereo waveform view (`4096+` peak buckets), zoom up to `60×`, draggable `[S]` Start Point, `[P]` Start Position (starts playback at offset without trimming loops), and `[E]` End Point markers, live playback cursor, `Normalize (-0.5 dB)`, `Fade In / Out`, **spectral Pitch Shifting (Signalsmith Stretch)** without altering speed, and independent speed/duration control.
+  * Keyboard shortcuts: `Enter` (Accept) and `ESC` (Cancel).
+* **Dual Simultaneous Playlists (0-RAM Spotify-Style Engine):**
+  * Instant header-only duration probing (`0 MB` audio RAM) with total playlist duration display.
+  * On-demand track loading with automatic cleanup of finished tracks to keep RAM reserved for SoundPad.
+  * Real **Master Cross-Fade**, non-repeating **Shuffle mode**, **full-folder import with progress bar**, multi-track selection via **`Shift` / `Ctrl`** (batch move & delete), **Clear Playlist** button, and **hardware media key support** (`Previous`, `Play/Pause`, `Stop`, `Next`) when focused.
+  * Slide-out Playlist side panel inside the SoundPad view + **Active Playing Pads** monitor in the Playlists bottom dock.
+* **Multi-Output Audio Engine & Decibel (`dB`) Metering:**
+  * Independent simultaneous buses (**Main / On Air**, **Monitor / Cue**, **Aux 1**, **Aux 2**) plus per-pad and master-playlist output device & channel-pair (`Ch 1–8`) routing.
+  * `MAIN` and `CUE` VU meters with live `dB` gain/peak readouts and **double-click reset to `0.0 dB`**.
+  * Audio input monitoring (*passthrough*) and direct-to-WAV recording straight into a Pad.
+* **Smart RAM Management (`Standard` / `Auto LRU Cleanup` / `Hybrid Streaming`):**
+  * In **Hybrid (Streaming)** mode, short clips stay 100% in RAM while long tracks preload only a 4-second head buffer (~0.75 MB) for instant 0 ms triggering, streaming the remainder lock-free in the background (`OnceLock`) and releasing memory on stop (**up to 97% less RAM**).
+* **Bidirectional Streamer.bot Integration (Fully Configurable):**
+  * **SoundPad RS → Streamer.bot (WebSocket):** Connects to `ws://<host>:<port>/` (with optional SHA-256 authentication), fetches your Actions, and triggers them when any Pad starts or ends (passing `%padName%`, `%page%`, `%slot%`, `%event%`).
+  * **Streamer.bot → SoundPad RS (Local HTTP API):** Control pads, playlists, and master volumes using the **Fetch URL** sub-action:
+    * `GET /api/pad/{page}/{slot}/trigger` (e.g. `/api/pad/1/1/trigger`)
+    * `GET /api/pad/{page}/{slot}/stop`
     * `GET /api/stop/pads` · `/api/stop/playlists` · `/api/stop/all`
     * `GET /api/playlist/{1|2}/play` · `/pause` · `/stop` · `/next`
-    * `GET /api/volume/main/{db}` · `/api/volume/cue/{db}` (ej. `-12`, `0`)
-* **Seguridad en Vivo y Ergonomía:**
-  * **Guardado automático de emergencia ante cierres inesperados** con ventana de recuperación (`Recuperar` o `Guardar Como...`).
-  * **Deshacer (`Ctrl+Z`)** multinivel (30 pasos) para pads y playlists.
-  * Interfaz bilingüe (**Español / English**), pantalla completa (`F11` / `ESC`), MIDI (`Omni` / `Canal 1–16` + `Learn`), Atajos Globales y exportación de **proyectos portables**.
+    * `GET /api/volume/main/{db}` · `/api/volume/cue/{db}` (e.g. `-12`, `0`)
+* **Live Safety & Ergonomics:**
+  * **Emergency Crash-Recovery Autosave** with startup recovery dialog (`Recover`, `Save As...`, or `Discard`).
+  * Multi-level **Undo (`Ctrl+Z`)** (30 steps) across pads and playlists.
+  * Bilingual UI (**English / Español** switchable in Settings), fullscreen (`F11` / `ESC`), MIDI (`Omni` / `Channel 1–16` + `Learn`), Global Hotkeys, and **portable project** export.
 
 ---
 
-## Descargas (Windows · Linux · macOS)
+## Downloads (Windows · Linux · macOS)
 
-Visita la sección **[Releases](../../releases)** para descargar el paquete de tu sistema:
+Head to the **[Releases](../../releases)** page to download the package for your platform:
 
-* **Windows (Instalador):** `SoundPadRS-v0.2.0-Setup-Windows.exe` *(100% autocontenido, CRT estático, sin dependencias externas)*
-* **Windows (Portable):** `SoundPadRS-v0.2.0-Portable-Windows.zip` *(sin instalación; guarda configuración y proyectos en su propia carpeta)*
-* **Linux (Ubuntu / Debian / Mint):** `SoundPadRS-v0.2.0-linux-amd64.deb`
-* **macOS (Apple Silicon & Intel Universal):** `SoundPadRS-v0.2.0-macOS-Universal.dmg`
+| Platform | File | Notes |
+| :--- | :--- | :--- |
+| **Windows (Installer)** | `SoundPadRS-v0.2.0-Setup-Windows.exe` | 100% self-contained installer (static CRT, no external dependencies). |
+| **Windows (Portable)** | `SoundPadRS-v0.2.0-Portable-Windows.zip` | No installation required; stores settings and projects in its own folder. |
+| **Linux (Ubuntu / Debian / Mint)** | `SoundPadRS-v0.2.0-linux-amd64.deb` | Install with `sudo apt install ./SoundPadRS-v0.2.0-linux-amd64.deb` |
+| **macOS (Apple Silicon & Intel)** | `SoundPadRS-v0.2.0-macOS-Universal.dmg` | Universal binary (`arm64` + `x86_64`). If Gatekeeper warns about an unsigned app: *Right-click → Open* or run `xattr -cr /Applications/SoundPadRS.app`. |
 
 ---
 
-## Compilación desde Código Fuente
+## Building from Source
 
-### Requisitos
+### Prerequisites
 * Rust toolchain (`rustc` / `cargo` 1.75+)
-* **Linux (Debian/Ubuntu):** `sudo apt install libasound2-dev libgtk-3-dev libudev-dev libxdo-dev pkg-config`
+* **Linux (Debian/Ubuntu):**
+  ```bash
+  sudo apt install libasound2-dev libgtk-3-dev libudev-dev libxdo-dev pkg-config
+  ```
 
+### Compile & Test
 ```bash
 cargo test
 cargo build --release
 ```
 
-## Licencia
+---
 
-Distribuido bajo licencia **MIT**. Consulta [LICENSE](LICENSE) para más detalles.
+## Inspiration & Acknowledgements
+
+**SoundPad RS** was conceptually inspired by **MT32-SP / MT32-SPLite** by **VB-Audio Software** and **Jingle Palette** — two classic broadcast tools that shaped the cartwall and live sound-triggering workflows behind this project.
+
+> **Disclaimer:** SoundPad RS is an independent, open-source project written completely from scratch in Rust. It is not affiliated with, endorsed by, or derived from VB-Audio Software or Jingle Palette. All product names and trademarks belong to their respective owners.
+
+---
+
+## License
+
+Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
