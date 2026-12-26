@@ -1,0 +1,234 @@
+name: Release Multi-Platform (Windows, Linux .deb, macOS .dmg)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Build Windows (Setup .exe & Portable .zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Determine Version Tag
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+      - name: Run Unit Tests
+        run: cargo test
+      - name: Build Release App & Windows Installer
+        shell: pwsh
+        run: |
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location installer
+          cargo build --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package Windows Deliverables
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.ver.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item "installer\target\release\soundpad-rs-setup.exe" "out\SoundPadRS-$tag-Setup-Windows.exe"
+
+          $portDir = "portable_stage\SoundPadRS-$tag-Portable"
+          New-Item -ItemType Directory -Force -Path $portDir | Out-Null
+          Copy-Item "target\release\soundpad-rs.exe" "$portDir\SoundPadRS.exe"
+          Set-Content -Path "$portDir\portable.flag" -Value "SoundPad RS Portable Mode"
+          Copy-Item "README.md" "$portDir\README.md"
+          Compress-Archive -Path "$portDir\*" -DestinationPath "out\SoundPadRS-$tag-Portable-Windows.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: out/*
+
+  linux-deb:
+    name: Build Linux (.deb amd64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux Audio & GUI Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libudev-dev libxdo-dev pkg-config
+      - name: Determine Version Tag
+        id: ver
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}"
+          CLEAN_VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "clean=$CLEAN_VER" >> "$GITHUB_OUTPUT"
+      - name: Run Unit Tests
+        run: cargo test
+      - name: Build Release Binary
+        run: cargo build --release
+      - name: Package Debian (.deb)
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          VER="${{ steps.ver.outputs.clean }}"
+          PKG="deb_stage"
+          mkdir -p "$PKG/DEBIAN"
+          mkdir -p "$PKG/usr/bin"
+          mkdir -p "$PKG/usr/share/applications"
+          mkdir -p "$PKG/usr/share/icons/hicolor/64x64/apps"
+
+          install -m 755 target/release/soundpad-rs "$PKG/usr/bin/soundpad-rs"
+          install -m 644 assets/icon_64.png "$PKG/usr/share/icons/hicolor/64x64/apps/soundpad-rs.png"
+
+          cat > "$PKG/usr/share/applications/soundpad-rs.desktop" << 'EOF'
+          [Desktop Entry]
+          Name=SoundPad RS
+          Comment=Broadcast SoundPad, Waveform Editor & Dual Playlist Workstation
+          Exec=/usr/bin/soundpad-rs
+          Icon=soundpad-rs
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Audio;Music;
+          StartupNotify=true
+          EOF
+
+          cat > "$PKG/DEBIAN/control" << EOF
+          Package: soundpad-rs
+          Version: ${VER}
+          Section: sound
+          Priority: optional
+          Architecture: amd64
+          Maintainer: jncam2 <jncam2@users.noreply.github.com>
+          Depends: libasound2t64 | libasound2, libgtk-3-0t64 | libgtk-3-0, libgl1, libxdo3
+          Description: Native Rust Broadcast SoundPad, Stereo Waveform Editor & Dual Playlist Workstation
+           High-performance native Rust SoundPad with 0ms trigger latency, Signalsmith
+           pitch shifting, Hybrid RAM streaming, Dual Playlists, MIDI, Global Hotkeys,
+           and bidirectional Streamer.bot integration.
+          EOF
+
+          mkdir -p out
+          dpkg-deb --build "$PKG" "out/SoundPadRS-${TAG}-linux-amd64.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: out/*.deb
+
+  macos-dmg:
+    name: Build macOS (Universal .dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Determine Version Tag
+        id: ver
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}"
+          CLEAN_VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "clean=$CLEAN_VER" >> "$GITHUB_OUTPUT"
+      - name: Run Unit Tests
+        run: cargo test
+      - name: Build Universal macOS Binary (Apple Silicon + Intel)
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p target/universal
+          lipo -create \
+            target/aarch64-apple-darwin/release/soundpad-rs \
+            target/x86_64-apple-darwin/release/soundpad-rs \
+            -output target/universal/soundpad-rs
+      - name: Create .app Bundle & Compressed .dmg
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          VER="${{ steps.ver.outputs.clean }}"
+          APP="dmg_stage/SoundPad RS.app"
+          mkdir -p "$APP/Contents/MacOS"
+          mkdir -p "$APP/Contents/Resources"
+
+          cp target/universal/soundpad-rs "$APP/Contents/MacOS/soundpad-rs"
+          chmod +x "$APP/Contents/MacOS/soundpad-rs"
+
+          # Generate .icns icon from assets/icon_64.png
+          mkdir -p icon.iconset
+          sips -z 16 16     assets/icon_64.png --out icon.iconset/icon_16x16.png
+          sips -z 32 32     assets/icon_64.png --out icon.iconset/icon_16x16@2x.png
+          sips -z 32 32     assets/icon_64.png --out icon.iconset/icon_32x32.png
+          sips -z 64 64     assets/icon_64.png --out icon.iconset/icon_32x32@2x.png
+          sips -z 128 128   assets/icon_64.png --out icon.iconset/icon_128x128.png
+          sips -z 256 256   assets/icon_64.png --out icon.iconset/icon_128x128@2x.png
+          sips -z 256 256   assets/icon_64.png --out icon.iconset/icon_256x256.png
+          sips -z 512 512   assets/icon_64.png --out icon.iconset/icon_256x256@2x.png
+          iconutil -c icns icon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+
+          cat > "$APP/Contents/Info.plist" << EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>SoundPad RS</string>
+            <key>CFBundleDisplayName</key>
+            <string>SoundPad RS</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.jncam2.soundpad-rs</string>
+            <key>CFBundleVersion</key>
+            <string>${VER}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VER}</string>
+            <key>CFBundleExecutable</key>
+            <string>soundpad-rs</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>NSMicrophoneUsageDescription</key>
+            <string>SoundPad RS uses audio input for live monitoring and quick WAV clip recording.</string>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --deep --sign - "$APP"
+          ln -s /Applications dmg_stage/Applications
+
+          mkdir -p out
+          hdiutil create -volname "SoundPad RS ${TAG}" -srcfolder dmg_stage -ov -format UDZO "out/SoundPadRS-${TAG}-macOS-Universal.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: out/*.dmg
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [windows, linux-deb, macos-dmg]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+      - name: Determine Version Tag
+        id: ver
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Create / Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "SoundPad RS ${{ steps.ver.outputs.tag }}"
+          generate_release_notes: true
+          files: release_assets/*

@@ -30,6 +30,8 @@ pub enum Icon {
     Check,
     Close,
     Record,
+    Undo,
+    Shuffle,
 }
 
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -271,6 +273,70 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
         }
         Icon::Record => {
             painter.circle_filled(c, r * 0.65, color);
+        }
+        Icon::Undo => {
+            // Crisp curved undo arrow pointing left
+            let pts = vec![
+                Pos2::new(c.x - r * 0.72, c.y - r * 0.2),
+                Pos2::new(c.x + r * 0.25, c.y - r * 0.2),
+                Pos2::new(c.x + r * 0.68, c.y + r * 0.05),
+                Pos2::new(c.x + r * 0.68, c.y + r * 0.55),
+                Pos2::new(c.x + r * 0.2, c.y + r * 0.75),
+                Pos2::new(c.x - r * 0.35, c.y + r * 0.75),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+            let head = vec![
+                Pos2::new(c.x - r * 0.32, c.y - r * 0.68),
+                Pos2::new(c.x - r * 0.85, c.y - r * 0.2),
+                Pos2::new(c.x - r * 0.32, c.y + r * 0.28),
+            ];
+            painter.add(egui::Shape::line(head, stroke));
+        }
+        Icon::Shuffle => {
+            // Crossing shuffle arrows
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.82, c.y + r * 0.52),
+                    Pos2::new(c.x + r * 0.72, c.y - r * 0.52),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.82, c.y - r * 0.52),
+                    Pos2::new(c.x + r * 0.72, c.y + r * 0.52),
+                ],
+                stroke,
+            );
+            // Right arrow tips
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.38, c.y - r * 0.62),
+                    Pos2::new(c.x + r * 0.82, c.y - r * 0.52),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.52, c.y - r * 0.14),
+                    Pos2::new(c.x + r * 0.82, c.y - r * 0.52),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.38, c.y + r * 0.62),
+                    Pos2::new(c.x + r * 0.82, c.y + r * 0.52),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.52, c.y + r * 0.14),
+                    Pos2::new(c.x + r * 0.82, c.y + r * 0.52),
+                ],
+                stroke,
+            );
         }
     }
 }

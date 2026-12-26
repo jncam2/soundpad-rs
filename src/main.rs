@@ -12,6 +12,15 @@ const APP_ICON_RGBA: &[u8] = include_bytes!("../assets/icon_64.rgba");
 fn main() -> eframe::Result<()> {
     env_logger::init();
 
+    // Emergency panic hook: immediately flushes the latest project snapshot to `autosave_recovery.json`
+    // and writes `crash_log.txt` so no show/project edits are ever lost!
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        model::config::flush_emergency_autosave();
+        model::config::write_crash_log(&info.to_string());
+        prev_hook(info);
+    }));
+
     let icon = std::sync::Arc::new(egui::IconData {
         rgba: APP_ICON_RGBA.to_vec(),
         width: 64,

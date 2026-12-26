@@ -1,4 +1,4 @@
-use crate::model::pad::{HotkeyBinding, OutputRouting, PadConfig};
+use crate::model::pad::{HotkeyBinding, MidiBinding, MidiChannelMode, OutputRouting, PadConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -35,6 +35,7 @@ impl PlaylistMode {
         PlaylistMode::LoopAll,
     ];
 
+    #[allow(dead_code)]
     pub fn label(&self) -> &'static str {
         match self {
             PlaylistMode::Sequential => "Secuencial",
@@ -48,13 +49,35 @@ fn default_crossfade_ms() -> f32 {
     2500.0
 }
 
+fn default_attack_ms() -> f32 {
+    1.0
+}
+
+fn default_release_ms() -> f32 {
+    50.0
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Playlist {
     pub name: String,
     pub items: Vec<PadConfig>,
     pub mode: PlaylistMode,
     pub routing: OutputRouting,
+    /// Master direct Windows output device for the entire Playlist (`None` = use `routing` bus).
+    #[serde(default)]
+    pub output_device: Option<String>,
+    /// Master output stereo channel pair (0 = Ch 1-2, 1 = Ch 3-4, 2 = Ch 5-6, 3 = Ch 7-8).
+    #[serde(default)]
+    pub output_channel_pair: u8,
     pub volume_db: f32,
+    #[serde(default = "default_attack_ms")]
+    pub attack_ms: f32,
+    #[serde(default = "default_release_ms")]
+    pub release_ms: f32,
     #[serde(default)]
     pub crossfade_enabled: bool,
     #[serde(default = "default_crossfade_ms")]
@@ -62,6 +85,16 @@ pub struct Playlist {
     /// When true, starting a track in this playlist stops active non-SOLO-SAFE pads with their Release.
     #[serde(default)]
     pub stop_pads_on_play: bool,
+    /// When true, advances through tracks in random non-repeating order ("Aleatorio" / "Shuffle").
+    #[serde(default)]
+    pub shuffle: bool,
+    /// Master MIDI trigger for Play/Pause of this Playlist.
+    #[serde(default)]
+    pub midi: Option<MidiBinding>,
+    #[serde(default = "default_true")]
+    pub midi_enabled: bool,
+    #[serde(default)]
+    pub midi_channel_mode: MidiChannelMode,
 }
 
 impl Playlist {
@@ -71,10 +104,18 @@ impl Playlist {
             items: Vec::new(),
             mode: PlaylistMode::Sequential,
             routing: OutputRouting::Main,
+            output_device: None,
+            output_channel_pair: 0,
             volume_db: 0.0,
+            attack_ms: default_attack_ms(),
+            release_ms: default_release_ms(),
             crossfade_enabled: false,
             crossfade_ms: default_crossfade_ms(),
             stop_pads_on_play: false,
+            shuffle: false,
+            midi: None,
+            midi_enabled: true,
+            midi_channel_mode: MidiChannelMode::Omni,
         }
     }
 
@@ -87,8 +128,36 @@ impl Playlist {
     }
 }
 
+pub fn generate_project_id() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("proj_{:x}", nanos)
+}
+
+pub fn sanitize_filename(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "Proyecto".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default = "generate_project_id")]
+    pub project_id: String,
     pub name: String,
     pub version: u32,
     pub grid_cols: usize,
@@ -112,6 +181,7 @@ impl Project {
             PadPage::new("Page D", 3, count),
         ];
         Self {
+            project_id: generate_project_id(),
             name: name.into(),
             version: 1,
             grid_cols: cols,
@@ -255,16 +325,8 @@ impl Project {
             }
         }
 
-        let safe_name: String = bundled
-            .name
-            .chars()
-            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-            .collect();
-        let file_name = if safe_name.is_empty() {
-            "project.spproj.json".to_string()
-        } else {
-            format!("{}.spproj.json", safe_name)
-        };
+        let safe_name = sanitize_filename(&bundled.name);
+        let file_name = format!("{}.json", safe_name);
         let out_file = dest_dir.join(file_name);
         bundled.save_to_file(&out_file)?;
         Ok((out_file, copied_count))
@@ -307,11 +369,12 @@ mod tests {
         proj.pages[0].pads[0].assign_file(dummy_audio.clone());
         proj.playlists[0].push_file("pl0", dummy_audio.clone());
 
-        let proj_file = tmp.join("show.spproj.json");
+        let proj_file = tmp.join("show.json");
         proj.save_to_file(&proj_file).unwrap();
 
         let loaded = Project::load_from_file(&proj_file).unwrap();
         assert_eq!(loaded.name, "Show Live");
+        assert!(!loaded.project_id.is_empty());
         assert_eq!(loaded.pages.len(), 4);
         assert_eq!(loaded.playlists[0].items.len(), 1);
 
@@ -321,6 +384,10 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1); // deduplicated!
         assert!(bundled_file.exists());
+        assert_eq!(
+            bundled_file.file_name().and_then(|s| s.to_str()),
+            Some("Show Live.json")
+        );
         assert!(bundle_dir.join("audio").join("sample.wav").exists());
 
         let bundled_proj = Project::load_from_file(&bundled_file).unwrap();
@@ -328,6 +395,7 @@ mod tests {
             bundled_proj.pages[0].pads[0].audio_path.as_deref(),
             Some(Path::new("audio/sample.wav"))
         );
+        assert!(!bundled_proj.playlists[0].shuffle);
 
         let _ = fs::remove_dir_all(&tmp);
     }

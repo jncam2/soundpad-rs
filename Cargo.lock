@@ -3410,6 +3410,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "signalsmith-stretch-rust"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7cc3186d82e8b0750dea26c5945bc2c73c237ec255f2326fca8d2a168630d2a"
+
+[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3525,7 +3531,7 @@ dependencies = [
 
 [[package]]
 name = "soundpad-rs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "cpal",
@@ -3542,6 +3548,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "signalsmith-stretch-rust",
  "symphonia",
  "winresource",
 ]

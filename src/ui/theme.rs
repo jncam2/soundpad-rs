@@ -273,6 +273,17 @@ pub fn draw_vu_horizontal(painter: &egui::Painter, rect: Rect, peak_l: f32, peak
             );
         }
     }
+    // Crisp broadcast decibel reference tick marks (-36, -24, -12, -6 dB)
+    let inner_left = rect.left() + 2.0;
+    let inner_w = (rect.width() - 4.0).max(1.0);
+    for db in [-36.0_f32, -24.0, -12.0, -6.0] {
+        let frac = vu_db_to_frac(db);
+        let x = inner_left + inner_w * frac;
+        painter.line_segment(
+            [Pos2::new(x, rect.top() + 1.0), Pos2::new(x, rect.bottom() - 1.0)],
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
+        );
+    }
     painter.rect_stroke(
         rect,
         CornerRadius::same(3),
@@ -281,12 +292,55 @@ pub fn draw_vu_horizontal(painter: &egui::Painter, rect: Rect, peak_l: f32, peak
     );
 }
 
+/// Draw a compact broadcast dB ruler aligned with `draw_vu_horizontal` (`-36`, `-24`, `-12`, `-6`, `0`).
+pub fn draw_vu_db_ruler(painter: &egui::Painter, rect: Rect) {
+    let inner_left = rect.left() + 2.0;
+    let inner_w = (rect.width() - 4.0).max(1.0);
+    let font = egui::FontId::monospace(8.5);
+    for (db, label, align) in [
+        (-36.0_f32, "-36", egui::Align2::CENTER_CENTER),
+        (-24.0, "-24", egui::Align2::CENTER_CENTER),
+        (-12.0, "-12", egui::Align2::CENTER_CENTER),
+        (-6.0, "-6", egui::Align2::CENTER_CENTER),
+        (0.0, "0dB", egui::Align2::RIGHT_CENTER),
+    ] {
+        let x = inner_left + inner_w * vu_db_to_frac(db);
+        let col = if db >= 0.0 {
+            ACCENT_RED
+        } else if db >= -6.0 {
+            ACCENT_AMBER
+        } else {
+            TEXT_MUTED
+        };
+        painter.text(Pos2::new(x, rect.center().y), align, label, font.clone(), col);
+    }
+}
+
+pub fn vu_db_to_frac(db: f32) -> f32 {
+    ((db + 54.0) / 54.0).clamp(0.0, 1.0)
+}
+
+pub fn format_db_short(amp: f32) -> String {
+    if amp <= 1e-4 {
+        "-∞ dB".to_string()
+    } else {
+        let db = 20.0 * amp.log10();
+        if db.abs() < 0.05 {
+            "0.0 dB".to_string()
+        } else if db > 0.0 {
+            format!("+{:.1} dB", db)
+        } else {
+            format!("{:.1} dB", db)
+        }
+    }
+}
+
 fn vu_scale(amp: f32) -> f32 {
     if amp <= 1e-4 {
         return 0.0;
     }
     let db = 20.0 * amp.log10();
-    ((db + 54.0) / 54.0).clamp(0.0, 1.0)
+    vu_db_to_frac(db)
 }
 
 /// Compute an aspect-preserving centered UV crop (`object-fit: cover`) so pad reference images never stretch.
@@ -306,6 +360,27 @@ pub fn cover_uv(tex_size: Vec2, target_rect: Rect) -> Rect {
 
 /// Standard 300ms animation duration used across hover/transition fades.
 pub const ANIM_FADE_SECS: f32 = 0.30;
+
+/// Compute the best initial size for a native OS popup window:
+/// - Uses `ideal` when the current monitor is large enough (so all controls fit without scrolling!).
+/// - Gracefully shrinks to fit smaller displays while respecting `min` bounds.
+pub fn compute_fit_popup_size(
+    main_ctx: &egui::Context,
+    ideal: [f32; 2],
+    min: [f32; 2],
+) -> [f32; 2] {
+    let monitor_size = main_ctx.input(|i| i.viewport().monitor_size);
+    if let Some(mon) = monitor_size {
+        let max_w = (mon.x - 56.0).max(min[0]);
+        let max_h = (mon.y - 96.0).max(min[1]);
+        [
+            ideal[0].min(max_w).max(min[0].min(max_w)),
+            ideal[1].min(max_h).max(min[1].min(max_h)),
+        ]
+    } else {
+        ideal
+    }
+}
 
 /// Compute a safe screen position for a native OS popup window:
 /// - Prefers the saved position if it's still near the current main window/monitor.
@@ -334,7 +409,12 @@ pub fn compute_safe_popup_pos(
             sx >= 0.0 && sy >= 0.0 && sx < 3200.0 && sy < 1800.0
         };
         if near_main {
-            return Pos2::new(sx, sy.max(20.0));
+            let clamped_y = if let Some(mon) = monitor_size {
+                sy.min((mon.y - popup_size[1] - 48.0).max(20.0)).max(20.0)
+            } else {
+                sy.max(20.0)
+            };
+            return Pos2::new(sx, clamped_y);
         }
     }
 
@@ -342,7 +422,7 @@ pub fn compute_safe_popup_pos(
     if let Some(mr) = main_rect {
         let cx = mr.center().x - popup_size[0] * 0.5;
         let cy = mr.center().y - popup_size[1] * 0.5;
-        return Pos2::new(cx, cy.max(24.0));
+        return Pos2::new(cx.max(12.0), cy.max(24.0));
     }
 
     // Fallback safely to primary screen

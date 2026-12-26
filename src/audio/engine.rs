@@ -204,7 +204,11 @@ impl AudioEngine {
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => device.build_output_stream(
                 &config.into(),
-                move |data: &mut [f32], _| mixer.process_interleaved(data, channels),
+                move |data: &mut [f32], _| {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        mixer.process_interleaved(data, channels);
+                    }));
+                },
                 err_fn,
                 None,
             ),
@@ -212,7 +216,9 @@ impl AudioEngine {
                 &config.into(),
                 move |data: &mut [i16], _| {
                     let mut tmp = vec![0.0_f32; data.len()];
-                    mixer.process_interleaved(&mut tmp, channels);
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        mixer.process_interleaved(&mut tmp, channels);
+                    }));
                     for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
                         *dst = (src.clamp(-1.0, 1.0) * 32767.0) as i16;
                     }
@@ -224,7 +230,9 @@ impl AudioEngine {
                 &config.into(),
                 move |data: &mut [u16], _| {
                     let mut tmp = vec![0.0_f32; data.len()];
-                    mixer.process_interleaved(&mut tmp, channels);
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        mixer.process_interleaved(&mut tmp, channels);
+                    }));
                     for (dst, &src) in data.iter_mut().zip(tmp.iter()) {
                         *dst = ((src.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0) as u16;
                     }
@@ -350,6 +358,7 @@ impl AudioEngine {
     }
 
     /// Triggers a pad/track and returns `true` if a new voice was started (not paused/stopped).
+    #[allow(clippy::too_many_arguments)]
     pub fn trigger_pad(
         &mut self,
         voice_key: &str,
@@ -358,6 +367,8 @@ impl AudioEngine {
         clip: Arc<DecodedClip>,
         extra_gain_db: f32,
         override_routing: Option<OutputRouting>,
+        override_device: Option<&str>,
+        override_channel_pair: Option<u8>,
         fade_in_override_ms: Option<f32>,
     ) -> bool {
         let is_active = self.active_voices.contains_key(voice_key);
@@ -383,19 +394,23 @@ impl AudioEngine {
             _ => {}
         }
 
-        // Resolve target command senders (either track-specific direct device OR named bus routing)
+        // Resolve target command senders (Master Playlist override_device > pad.output_device > Bus routing)
         let mut senders: Vec<Sender<MixerCommand>> = Vec::new();
         let mut used_monitor = false;
 
-        if override_routing.is_none() {
-            if let Some(dev_name) = &pad.output_device {
-                if let Some(tx) = self.ensure_custom_device_tx(dev_name) {
-                    senders.push(tx);
-                    if self.buses.get(&BusId::Monitor).map(|b| b.device_name.as_str())
-                        == Some(dev_name.as_str())
-                    {
-                        used_monitor = true;
-                    }
+        let chosen_dev = override_device.or(if override_routing.is_none() {
+            pad.output_device.as_deref()
+        } else {
+            None
+        });
+
+        if let Some(dev_name) = chosen_dev {
+            if let Some(tx) = self.ensure_custom_device_tx(dev_name) {
+                senders.push(tx);
+                if self.buses.get(&BusId::Monitor).map(|b| b.device_name.as_str())
+                    == Some(dev_name)
+                {
+                    used_monitor = true;
                 }
             }
         }
@@ -422,14 +437,19 @@ impl AudioEngine {
         let allow_overlap = pad.playback_mode == PlaybackMode::OneShot;
         let eff_l = pad.effective_gain_l_db();
         let eff_r = pad.effective_gain_r_db();
+        let ch_pair = override_channel_pair.unwrap_or(pad.output_channel_pair);
+        // If clip is a Hybrid Streaming head-only clip, spawn ONE shared wait-free TailStream!
+        let tail = clip.spawn_tail_stream();
 
         for (i, tx) in senders.into_iter().enumerate() {
             let _ = tx.send(MixerCommand::StartVoice(VoiceStartParams {
                 voice_key: voice_key.to_string(),
                 group,
                 clip: clip.clone(),
+                tail: tail.clone(),
                 start_ms: pad.start_ms,
                 end_ms: pad.end_ms,
+                start_position_ms: pad.start_position_ms,
                 gain_db: pad.gain_db + extra_gain_db,
                 gain_l_db: eff_l,
                 gain_r_db: eff_r,
@@ -440,7 +460,7 @@ impl AudioEngine {
                 attack_ms: pad.attack_ms,
                 release_ms: pad.release_ms,
                 loop_mode: pad.loop_mode,
-                channel_pair: pad.output_channel_pair,
+                channel_pair: ch_pair,
                 solo_safe: pad.solo_safe,
                 allow_overlap,
                 report_telemetry: i == 0,
@@ -460,14 +480,18 @@ impl AudioEngine {
         let targets = self.resolve_target_buses(routing);
         let eff_l = pad.effective_gain_l_db();
         let eff_r = pad.effective_gain_r_db();
+        let entry_pos = start_ms_override.unwrap_or(pad.start_position_ms.max(pad.start_ms));
+        let tail = clip.spawn_tail_stream();
         for (i, bus_id) in targets.into_iter().enumerate() {
             if let Some(bus) = self.buses.get(&bus_id) {
                 let _ = bus.cmd_tx.send(MixerCommand::StartVoice(VoiceStartParams {
                     voice_key: voice_key.to_string(),
                     group: VoiceGroup::Preview,
                     clip: clip.clone(),
-                    start_ms: start_ms_override.unwrap_or(pad.start_ms),
+                    tail: tail.clone(),
+                    start_ms: pad.start_ms,
                     end_ms: pad.end_ms,
+                    start_position_ms: entry_pos,
                     gain_db: pad.gain_db,
                     gain_l_db: eff_l,
                     gain_r_db: eff_r,
@@ -507,6 +531,34 @@ impl AudioEngine {
             let _ = tx.send(MixerCommand::StopNonSoloSafe {
                 except_voice_key: except_voice_key.to_string(),
             });
+        }
+    }
+
+    pub fn stop_all_pads_except(&self, except_voice_key: &str) {
+        for tx in self.all_cmd_senders() {
+            let _ = tx.send(MixerCommand::StopAllPadsExcept {
+                except_voice_key: except_voice_key.to_string(),
+            });
+        }
+    }
+
+    /// Atomically swaps two voice keys across all audio buses & active telemetry (fixes moving a playing pad!).
+    pub fn swap_voice_keys(&mut self, key_a: &str, key_b: &str) {
+        for tx in self.all_cmd_senders() {
+            let _ = tx.send(MixerCommand::SwapVoiceKeys {
+                key_a: key_a.to_string(),
+                key_b: key_b.to_string(),
+            });
+        }
+        let va = self.active_voices.remove(key_a);
+        let vb = self.active_voices.remove(key_b);
+        if let Some(mut v) = va {
+            v.voice_key = key_b.to_string();
+            self.active_voices.insert(key_b.to_string(), v);
+        }
+        if let Some(mut v) = vb {
+            v.voice_key = key_a.to_string();
+            self.active_voices.insert(key_a.to_string(), v);
         }
     }
 

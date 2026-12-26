@@ -20,6 +20,7 @@ impl PlaybackMode {
         PlaybackMode::OneShot,
     ];
 
+    #[allow(dead_code)]
     pub fn label(&self) -> &'static str {
         match self {
             PlaybackMode::PlayStop => "PLAY-STOP (Tape)",
@@ -30,6 +31,7 @@ impl PlaybackMode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn short_label(&self) -> &'static str {
         match self {
             PlaybackMode::PlayStop => "PLAY-STOP",
@@ -50,6 +52,7 @@ pub enum LoopMode {
 }
 
 impl LoopMode {
+    #[allow(dead_code)]
     pub fn label(&self) -> String {
         match self {
             LoopMode::Off => "OFF".to_string(),
@@ -57,6 +60,15 @@ impl LoopMode {
             LoopMode::Count(n) => format!("LOOP ×{}", n),
         }
     }
+}
+
+/// Action triggered automatically when a non-looping Pad finishes naturally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PadNextAction {
+    #[default]
+    None,
+    PlayPad { page: usize, slot: usize },
+    PlayPlaylist(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -78,6 +90,7 @@ impl OutputRouting {
         OutputRouting::Aux2,
     ];
 
+    #[allow(dead_code)]
     pub fn label(&self) -> &'static str {
         match self {
             OutputRouting::Main => "Main (Aire)",
@@ -88,6 +101,7 @@ impl OutputRouting {
         }
     }
 
+    #[allow(dead_code)]
     pub fn short_label(&self) -> &'static str {
         match self {
             OutputRouting::Main => "MAIN",
@@ -113,6 +127,7 @@ pub enum MidiChannelMode {
 }
 
 impl MidiChannelMode {
+    #[allow(dead_code)]
     pub fn label(&self) -> String {
         match self {
             MidiChannelMode::Omni => "Omni (Todos)".to_string(),
@@ -209,6 +224,9 @@ pub struct PadConfig {
     pub color: [u8; 3],
     pub start_ms: f64,
     pub end_ms: Option<f64>,
+    /// Non-destructive entry point: starts playback here on first pass, while Loop still wraps to `start_ms`!
+    #[serde(default)]
+    pub start_position_ms: f64,
     pub gain_db: f32,
     pub gain_l_db: f32,
     pub gain_r_db: f32,
@@ -253,12 +271,27 @@ pub struct PadConfig {
     /// SOLO SAFE: never stopped by another pad's SOLO MODE.
     #[serde(default)]
     pub solo_safe: bool,
-    /// TIMELINE PLAY: triggers Playlist Play when this pad starts.
+    /// PLAYLIST PLAY: triggers Playlist Play (on pad end or start depending on `playlist_play_on_end`).
     #[serde(default)]
     pub timeline_play: bool,
-    /// TIMELINE STOP: stops active Playlists when this pad starts.
+    /// Which playlist to start (`0` = Playlist 1, `1` = Playlist 2).
+    #[serde(default)]
+    pub playlist_play_target: u8,
+    /// When true (default), triggers Playlist Play when this pad finishes naturally; when false, on pad start.
+    #[serde(default = "default_true")]
+    pub playlist_play_on_end: bool,
+    /// PLAYLIST STOP: stops active Playlists (with Release) when this pad starts.
     #[serde(default)]
     pub timeline_stop: bool,
+    /// Next pad or playlist to trigger automatically when this pad finishes naturally (only when Loop is OFF).
+    #[serde(default)]
+    pub next_on_end: PadNextAction,
+    /// Optional Streamer.bot Action name/ID to trigger when this pad starts.
+    #[serde(default)]
+    pub sb_action_on_start: Option<String>,
+    /// Optional Streamer.bot Action name/ID to trigger when this pad finishes naturally.
+    #[serde(default)]
+    pub sb_action_on_end: Option<String>,
     /// BIG DISPLAY: render pad title in large bold font.
     #[serde(default)]
     pub big_display: bool,
@@ -268,6 +301,18 @@ pub struct PadConfig {
     /// Optional reference image displayed inside the pad card.
     #[serde(default)]
     pub image_path: Option<PathBuf>,
+    /// Scheduled wall-clock timer enabled for this pad.
+    #[serde(default)]
+    pub timer_enabled: bool,
+    /// Start time of day in seconds since midnight (0..86399).
+    #[serde(default)]
+    pub timer_start_secs: Option<u32>,
+    /// Optional end/stop time of day in seconds since midnight (0..86399).
+    #[serde(default)]
+    pub timer_end_secs: Option<u32>,
+    /// When true, triggering via timer stops any active pads & playlists using their own Release.
+    #[serde(default = "default_true")]
+    pub timer_stop_others: bool,
     /// Playlist Control: stop playlist when this sound ends.
     #[serde(default)]
     pub playlist_stop_at_end: bool,
@@ -290,6 +335,7 @@ impl PadConfig {
             color: PAD_PALETTE[palette_idx % PAD_PALETTE.len()],
             start_ms: 0.0,
             end_ms: None,
+            start_position_ms: 0.0,
             gain_db: 0.0,
             gain_l_db: 0.0,
             gain_r_db: 0.0,
@@ -315,10 +361,19 @@ impl PadConfig {
             solo_mode: false,
             solo_safe: false,
             timeline_play: false,
+            playlist_play_target: 0,
+            playlist_play_on_end: true,
             timeline_stop: false,
+            next_on_end: PadNextAction::None,
+            sb_action_on_start: None,
+            sb_action_on_end: None,
             big_display: false,
             font_size: 0.0,
             image_path: None,
+            timer_enabled: false,
+            timer_start_secs: None,
+            timer_end_secs: None,
+            timer_stop_others: true,
             playlist_stop_at_end: false,
             playlist_loop_at_end: false,
             playlist_crossfade_next: false,
@@ -363,6 +418,7 @@ impl PadConfig {
         self.sub_name.clear();
         self.start_ms = 0.0;
         self.end_ms = None;
+        self.start_position_ms = 0.0;
         self.gain_db = 0.0;
         self.gain_l_db = 0.0;
         self.gain_r_db = 0.0;
@@ -375,6 +431,12 @@ impl PadConfig {
         self.playback_mode = PlaybackMode::PlayStop;
         self.loop_mode = LoopMode::Off;
         self.image_path = None;
+        self.timer_enabled = false;
+        self.timer_start_secs = None;
+        self.timer_end_secs = None;
+        self.next_on_end = PadNextAction::None;
+        self.sb_action_on_start = None;
+        self.sb_action_on_end = None;
     }
 
     pub fn assign_file(&mut self, path: PathBuf) {
@@ -387,6 +449,7 @@ impl PadConfig {
         self.name = filename;
         self.start_ms = 0.0;
         self.end_ms = None;
+        self.start_position_ms = 0.0;
         self.gain_db = 0.0;
         self.gain_l_db = 0.0;
         self.gain_r_db = 0.0;
@@ -498,6 +561,52 @@ pub fn format_time_short(ms: f64) -> String {
     format!("{:02}:{:02}.{}", mins, secs, tenths)
 }
 
+pub fn format_clock_hms(total_secs: u32) -> String {
+    let clamped = total_secs % 86_400;
+    let h = clamped / 3600;
+    let m = (clamped % 3600) / 60;
+    let s = clamped % 60;
+    format!("{:02}:{:02}:{:02}", h, m, s)
+}
+
+pub fn format_clock_hm(total_secs: u32) -> String {
+    let clamped = total_secs % 86_400;
+    let h = clamped / 3600;
+    let m = (clamped % 3600) / 60;
+    format!("{:02}:{:02}", h, m)
+}
+
+/// Parses `HH:MM` or `HH:MM:SS` into seconds since midnight (`0..86399`).
+pub fn parse_clock_hms(text: &str) -> Option<u32> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    match parts.len() {
+        2 => {
+            let h: u32 = parts[0].parse().ok()?;
+            let m: u32 = parts[1].parse().ok()?;
+            if h < 24 && m < 60 {
+                Some(h * 3600 + m * 60)
+            } else {
+                None
+            }
+        }
+        3 => {
+            let h: u32 = parts[0].parse().ok()?;
+            let m: u32 = parts[1].parse().ok()?;
+            let s: u32 = parts[2].parse().ok()?;
+            if h < 24 && m < 60 && s < 60 {
+                Some(h * 3600 + m * 60 + s)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 pub fn parse_time_ms(text: &str) -> Option<f64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -579,5 +688,36 @@ mod tests {
         pad.channel_gains_db[3] = 2.0;
         assert!((pad.effective_gain_l_db() - (-3.0)).abs() < 1e-5);
         assert!((pad.effective_gain_r_db() - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_clock_hms_format_and_parse() {
+        assert_eq!(parse_clock_hms("14:30"), Some(14 * 3600 + 30 * 60));
+        assert_eq!(parse_clock_hms("09:05:12"), Some(9 * 3600 + 5 * 60 + 12));
+        assert_eq!(format_clock_hms(9 * 3600 + 5 * 60 + 12), "09:05:12");
+        assert_eq!(parse_clock_hms("25:00"), None);
+        assert_eq!(parse_clock_hms("12:60:00"), None);
+    }
+
+    #[test]
+    fn test_pad_next_action_serde_and_clear() {
+        let mut pad = PadConfig::empty("chain", 0);
+        assert_eq!(pad.next_on_end, PadNextAction::None);
+
+        pad.next_on_end = PadNextAction::PlayPad { page: 1, slot: 4 };
+        let json = serde_json::to_string(&pad).unwrap();
+        let restored: PadConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            restored.next_on_end,
+            PadNextAction::PlayPad { page: 1, slot: 4 }
+        );
+
+        pad.next_on_end = PadNextAction::PlayPlaylist(1);
+        let json2 = serde_json::to_string(&pad).unwrap();
+        let restored2: PadConfig = serde_json::from_str(&json2).unwrap();
+        assert_eq!(restored2.next_on_end, PadNextAction::PlayPlaylist(1));
+
+        pad.clear();
+        assert_eq!(pad.next_on_end, PadNextAction::None);
     }
 }
